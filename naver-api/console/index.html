@@ -72,6 +72,7 @@ pre{background:#111827;color:#e5e7eb;padding:16px;border-radius:10px;overflow:au
     <button data-tab="logs">调用日志</button>
     <button data-tab="settings">接口设置</button>
     <button data-tab="task">任务平台</button>
+    <button data-tab="batch">批量查询</button>
     <button data-tab="docs">接口文档</button>
     <div class="foot">本地运行 · 127.0.0.1</div>
   </aside>
@@ -123,11 +124,11 @@ document.querySelectorAll('.sidebar button[data-tab]').forEach(b=>b.onclick=()=>
   render();
 });
 
-const titles={overview:['概览','服务状态与快捷入口'],debug:['快速调试','直接调用搜索接口并查看返回'],keys:['API Key 管理','创建、复制与吊销调用凭据'],logs:['调用日志','最近 200 条请求记录'],settings:['接口设置','会话、缓存与限流'],task:['任务平台','登录 → 领任务 → 逐页提交'],docs:['接口文档','端点、参数与调用示例']};
+const titles={overview:['概览','服务状态与快捷入口'],debug:['快速调试','直接调用搜索接口并查看返回'],keys:['API Key 管理','创建、复制与吊销调用凭据'],logs:['调用日志','最近 200 条请求记录'],settings:['接口设置','会话、缓存与限流'],task:['任务平台','登录 → 领任务 → 逐页提交'],batch:['批量查询','导入 xlsx 账号 → 逐账号登录查询已完成数 → 导出 xlsx'],docs:['接口文档','端点、参数与调用示例']};
 
 function render(){
   const [t,s]=titles[current];$('pageTitle').textContent=t;$('pageSub').textContent=s;
-  ({overview:renderOverview,debug:renderDebug,keys:renderKeys,logs:renderLogs,settings:renderSettings,task:renderTask,docs:renderDocs})[current]();
+  ({overview:renderOverview,debug:renderDebug,keys:renderKeys,logs:renderLogs,settings:renderSettings,task:renderTask,batch:renderBatch,docs:renderDocs})[current]();
 }
 
 async function renderOverview(){
@@ -559,6 +560,156 @@ async function startAuto(){
 async function stopAuto(){
   try{const s=await api('/task/auto/stop',{method:'POST'});paintAuto(s);taskLog('已发送停止指令，当前任务结束后退出');}
   catch(e){taskLog('停止失败：'+e.message,'err');}
+}
+
+// ===== 批量查询（导入 xlsx 账号 → 逐账号登录查询 → 导出 xlsx）=====
+let batchState={accounts:[],rows:[],running:false};
+function batchStEt(){
+  const st=normalizeQueryTime($('batchSt').value);
+  const et=normalizeQueryTime($('batchEt').value);
+  return {st,et};
+}
+function setBatchRange(mode){
+  const now=new Date();
+  let st,et;
+  if(mode==='month'){
+    st=new Date(now.getFullYear(),now.getMonth(),1,0,0,0);
+    et=new Date(now.getFullYear(),now.getMonth()+1,0,23,59,59);
+  }else{
+    st=new Date(now.getFullYear(),now.getMonth(),now.getDate(),0,0,0);
+    et=new Date(now.getFullYear(),now.getMonth(),now.getDate(),23,59,59);
+  }
+  $('batchSt').value=fmtLocal(st);
+  $('batchEt').value=fmtLocal(et);
+}
+function batchRowsHtml(){
+  if(!batchState.rows.length)return '<span class="muted">尚未查询。导入账号并选择时间范围后点击「开始查询」。</span>';
+  const head='<table><thead><tr><th>#</th><th>账号</th><th>密码</th><th>已完成数</th><th>总完成数</th><th>完成率</th><th>时间范围</th><th>状态</th></tr></thead><tbody>';
+  const body=batchState.rows.map((r,i)=>{
+    const rateColor=parseFloat(r.rate)>=80?'ok':(parseFloat(r.rate)>=50?'warn':'err');
+    return '<tr>'
+      +'<td>'+(i+1)+'</td>'
+      +'<td class="mono">'+esc(r.user)+'</td>'
+      +'<td class="mono">'+esc(r.pwd)+'</td>'
+      +'<td>'+(r.error?'—':esc(String(r.completed??0)))+'</td>'
+      +'<td>'+(r.error?'—':esc(String(r.total??0)))+'</td>'
+      +'<td>'+(r.error?'—':'<span class="tag '+rateColor+'">'+esc(r.rate)+'</span>')+'</td>'
+      +'<td style="font-size:12px">'+esc((r.st||'')+' ~ '+(r.et||''))+'</td>'
+      +'<td>'+(r.error?'<span class="tag err" title="'+esc(r.error)+'">失败</span>':'<span class="tag ok">成功</span>')+'</td>'
+      +'</tr>';
+  }).join('');
+  return head+body+'</tbody></table>';
+}
+function renderBatch(){
+  $('content').innerHTML=`
+    <div class="card"><h3>1. 导入账号表格（xlsx）</h3>
+      <div class="row">
+        <div style="flex:1;min-width:220px"><label>账号文件</label><input id="batchFile" type="file" accept=".xlsx,.xls"></div>
+      </div>
+      <div id="batchImportInfo" style="margin-top:12px"><span class="muted">选择文件后自动解析。表格需含「账号」「密码」两列；也兼容 account/user/username、password/pwd 表头。</span></div>
+    </div>
+    <div class="card"><h3>2. 选择时间范围</h3>
+      <div class="row">
+        <div style="width:210px"><label>起始时间</label><input id="batchSt" type="datetime-local" step="1"></div>
+        <div style="width:210px"><label>结束时间</label><input id="batchEt" type="datetime-local" step="1"></div>
+        <button class="btn ghost" id="batchTodayBtn" style="align-self:end">今天</button>
+        <button class="btn ghost" id="batchMonthBtn" style="align-self:end">本月</button>
+      </div>
+      <div class="note" style="margin-top:10px">逐账号串行查询，每个账号会先用其账号密码登录再查询，不占用「任务平台」页当前登录态。</div>
+    </div>
+    <div class="card"><h3>3. 开始查询</h3>
+      <div class="row"><button class="btn" id="batchRunBtn">开始查询</button><button class="btn ghost" id="batchStopBtn">停止</button><span class="muted" id="batchProgress">已导入 0 个账号</span></div>
+      <div class="muted" id="batchBar" style="margin-top:10px;height:8px;background:var(--line);border-radius:4px;overflow:hidden"><div id="batchBarFill" style="height:100%;width:0;background:var(--brand)"></div></div>
+    </div>
+    <div class="card"><h3>4. 查询结果 &amp; 导出</h3>
+      <div class="row" style="margin-bottom:12px"><button class="btn" id="batchExportBtn">导出 xlsx</button><span class="muted">导出列：时间范围、已完成数、总完成数、完成率、账号、密码</span></div>
+      <div id="batchResult">${batchRowsHtml()}</div>
+    </div>`;
+  if(!$('batchSt').value||!$('batchEt').value)setBatchRange('today');
+  $('batchTodayBtn').onclick=()=>setBatchRange('today');
+  $('batchMonthBtn').onclick=()=>setBatchRange('month');
+  $('batchFile').onchange=batchImport;
+  $('batchRunBtn').onclick=batchRun;
+  $('batchStopBtn').onclick=()=>{if(!batchState.running){toast('当前没有正在进行的查询');return;}batchState.running=false;toast('已请求停止，当前账号查询完成后中断');};
+  $('batchExportBtn').onclick=batchExport;
+}
+
+async function batchImport(){
+  const f=$('batchFile').files[0];
+  if(!f)return;
+  $('batchImportInfo').innerHTML='<span class="muted">正在解析 '+esc(f.name)+' ...</span>';
+  try{
+    const base64=await new Promise((resolve,reject)=>{
+      const r=new FileReader();
+      r.onload=()=>resolve(String(r.result).split(',')[1]||'');
+      r.onerror=()=>reject(new Error('文件读取失败'));
+      r.readAsDataURL(f);
+    });
+    const r=await api('/batch/parse',{method:'POST',body:JSON.stringify({file:base64})});
+    batchState.accounts=r.accounts||[];
+    batchState.rows=[];
+    $('batchResult').innerHTML=batchRowsHtml();
+    $('batchImportInfo').innerHTML='<span class="tag ok">已导入 '+esc(String(r.total))+' 个账号</span> <span class="muted">（工作表：'+esc(r.sheet||'-')+'）</span>';
+    $('batchProgress').textContent='已导入 '+batchState.accounts.length+' 个账号';
+    $('batchBarFill').style.width='0%';
+    toast('成功导入 '+r.total+' 个账号');
+  }catch(e){
+    const hint={EMPTY_FILE:'文件为空',INVALID_XLSX:'不是有效的 xlsx 文件',NO_ACCOUNTS_FOUND:'未找到账号数据（需含账号/密码列）'}[e.message]||e.message;
+    $('batchImportInfo').innerHTML='<span class="tag err">导入失败：'+esc(hint)+'</span>';
+    toast('导入失败：'+hint);
+  }
+}
+
+async function batchRun(){
+  if(batchState.running){toast('查询进行中');return;}
+  if(!batchState.accounts.length){toast('请先导入账号');return;}
+  const {st,et}=batchStEt();
+  if(!st||!et){toast('请选择起始和结束时间');return;}
+  if(st>et){toast('起始时间不能晚于结束时间');return;}
+  batchState.running=true;
+  batchState.rows=[];
+  const total=batchState.accounts.length;
+  const runBtn=$('batchRunBtn');runBtn.disabled=true;runBtn.textContent='查询中...';
+  try{
+    for(let i=0;i<total;i++){
+      if(!batchState.running)break;
+      const acc=batchState.accounts[i];
+      $('batchProgress').textContent='查询中 '+(i+1)+' / '+total+'：'+acc.user;
+      $('batchBarFill').style.width=Math.round((i/total)*100)+'%';
+      try{
+        const r=await api('/batch/query',{method:'POST',body:JSON.stringify({user:acc.user,pwd:acc.pwd,st,et})});
+        batchState.rows.push(r.row);
+      }catch(e){
+        batchState.rows.push({user:acc.user,pwd:acc.pwd,st,et,error:e.message});
+      }
+      $('batchResult').innerHTML=batchRowsHtml();
+    }
+    $('batchBarFill').style.width=(batchState.running?'100%':$('batchBarFill').style.width);
+    const ok=batchState.rows.filter(r=>!r.error).length;
+    $('batchProgress').textContent='查询完成：成功 '+ok+' / '+batchState.rows.length;
+    toast('批量查询完成');
+  }finally{
+    batchState.running=false;runBtn.disabled=false;runBtn.textContent='开始查询';
+  }
+}
+
+async function batchExport(){
+  if(!batchState.rows.length){toast('暂无查询结果可导出');return;}
+  const {st,et}=batchStEt();
+  try{
+    const r=await api('/batch/export',{method:'POST',body:JSON.stringify({rows:batchState.rows,st,et})});
+    const bin=atob(r.file);
+    const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;
+    a.download='账号统计_'+(st||'').slice(0,10)+'_'+(et||'').slice(0,10)+'.xlsx';
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    toast('已导出 xlsx');
+  }catch(e){toast('导出失败：'+e.message);}
 }
 
 function renderDocs(){

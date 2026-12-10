@@ -579,3 +579,70 @@ async function autoLoop() {
     runnerLog(runnerStop ? '自动循环已停止' : '自动循环结束（已达成目标）', runnerStop ? 'warn' : 'ok');
   }
 }
+
+// ===== 批量账号统计查询（导入 xlsx，逐账号登录 + 查询已完成数）=====
+// 与单账号 taskQueryStats 隔离：使用「局部 tk」，不读写全局 session，也不占用全局 lastQueryAt 限流。
+// 每个账号：先 POST 登录拿 tk，再用该 tk 请求官方统计接口；单个账号失败不影响其它账号。
+export async function batchAccountQuery(user, pwd, st, et) {
+  if (typeof user !== 'string' || !user.trim()) fail('TASK_INVALID_USER', 400);
+  if (typeof pwd !== 'string' || !pwd) fail('TASK_INVALID_PWD', 400);
+  // 登录拿 tk（platformRequest 不触碰 session），与官方登录端点同款。
+  const loginOut = await platformRequest(ENDPOINTS.login, {method: 'POST', body: {user: user.trim(), pwd}});
+  const tk = loginOut?.tk;
+  if (typeof tk !== 'string' || !tk) fail('TASK_NO_TOKEN', 502);
+  const stats = await queryStatsByToken(tk, st, et);
+  return {
+    user: user.trim(),
+    pwd,
+    platformUser: stats.user,
+    total: stats.total,
+    completed: stats.completed,
+    rate: stats.rate,
+    st: stats.st,
+    et: stats.et,
+  };
+}
+
+// 用指定 tk 请求统计接口；逻辑与 taskQueryStats 一致，但不依赖全局 session / 全局限流计时。
+async function queryStatsByToken(tk, st, et) {
+  st = normalizeQueryTime(st);
+  et = normalizeQueryTime(et);
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(st) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(et)) {
+    fail('TASK_QUERY_INVALID_TIME', 400);
+  }
+  if (st > et) fail('TASK_QUERY_TIME_ORDER', 400);
+  const qs = 'et=' + et.replace(/ /g, '+') + '&st=' + st.replace(/ /g, '+');
+  let response;
+  try {
+    response = await undiciFetch(BASE + ENDPOINTS.query + '?' + qs, {
+      headers: {
+        accept: 'application/json', authorization: `Bearer ${tk}`,
+        referer: 'https://nlz.hauishbsjdc.com/me',
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+      },
+      dispatcher: dispatcher(),
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (e) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') fail('TASK_TIMEOUT', 504);
+    fail('TASK_NETWORK', 502);
+  }
+  const text = await response.text();
+  let envelope;
+  try { envelope = JSON.parse(text); } catch { fail('TASK_BAD_RESPONSE', 502); }
+  const code = String(envelope?.res?.code);
+  if (code !== '200') {
+    const desc = envelope?.res?.desc;
+    if (code === '300' && typeof desc === 'string' && /频繁|frequent|fast/i.test(desc)) {
+      fail('TASK_QUERY_TOO_FAST', 429, desc);
+    }
+    const c = typeof desc === 'string' && desc
+      ? desc.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60).toUpperCase() : 'TASK_REJECTED';
+    fail(c || 'TASK_REJECTED', 400, typeof desc === 'string' && desc ? desc : undefined);
+  }
+  const out = envelope.output ?? {};
+  const total = Math.max(0, Number(out.tc) || 0);
+  const completed = Math.max(0, Number(out.cc) || 0);
+  const rateStr = typeof out.cr === 'string' && out.cr ? out.cr : (total > 0 ? (completed / total * 100).toFixed(2) + '%' : '0.00%');
+  return {user: out.un ?? null, total, completed, rate: rateStr, st, et};
+}

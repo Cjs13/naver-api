@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Fastify from 'fastify';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import * as XLSX from 'xlsx';
+
+const here = import.meta.dirname;
+const url = (rel) => pathToFileURL(join(here, rel)).href;
+const accountXlsx = await import(url('../src/account-xlsx.mjs'));
+
+// ---- xlsx 解析 / 导出纯函数测试 ----
+function makeXlsx(rows, sheetName = 'Sheet1') {
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  return XLSX.write(wb, {type: 'base64', bookType: 'xlsx'});
+}
+
+test('parseAccountsXlsx reads 账号/密码 columns and preserves special-character passwords', () => {
+  const {parseAccountsXlsx} = accountXlsx;
+  const b64 = makeXlsx([
+    ['账号', '密码'],
+    ['uJSweteBWFe1QBrv', 'Ma8!$7WtD!'],
+    ['xNyBQVKyET6ESfkR', '+bw8$pEb15'],
+    ['', 'nopwd'],          // 空账号跳过
+    ['onlyUser', ''],       // 空密码跳过
+  ]);
+  const r = parseAccountsXlsx(b64);
+  assert.equal(r.total, 2);
+  assert.equal(r.sheet, 'Sheet1');
+  assert.deepEqual(r.accounts, [
+    {user: 'uJSweteBWFe1QBrv', pwd: 'Ma8!$7WtD!'},
+    {user: 'xNyBQVKyET6ESfkR', pwd: '+bw8$pEb15'},
+  ]);
+});
+
+test('parseAccountsXlsx supports header aliases and skips empty sheets', () => {
+  const {parseAccountsXlsx} = accountXlsx;
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['x']]), 'Empty');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+    ['username', 'password'],
+    ['alice', 'p@ss#1'],
+  ]), 'Accounts');
+  const b64 = XLSX.write(wb, {type: 'base64', bookType: 'xlsx'});
+  const r = parseAccountsXlsx(b64);
+  assert.equal(r.sheet, 'Accounts');
+  assert.deepEqual(r.accounts, [{user: 'alice', pwd: 'p@ss#1'}]);
+  assert.throws(() => parseAccountsXlsx('not-a-real-xlsx'), /INVALID_XLSX|NO_ACCOUNTS_FOUND/);
+});
+
+test('buildResultXlsx emits required columns in order', () => {
+  const {buildResultXlsx} = accountXlsx;
+  const b64 = buildResultXlsx([
+    {user: 'acc1', pwd: 'p@1', st: '2026-12-01 00:00:00', et: '2026-12-10 23:59:59', total: 4, completed: 3, rate: '75.00%'},
+  ], '2026-12-01 00:00:00', '2026-12-10 23:59:59');
+  const wb = XLSX.read(b64, {type: 'base64'});
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header: 1});
+  assert.deepEqual(rows[0], ['时间范围', '已完成数', '总完成数', '完成率', '账号', '密码']);
+  assert.equal(rows[1][0], '2026-12-01 00:00:00 ~ 2026-12-10 23:59:59');
+  assert.equal(rows[1][1], 3);
+  assert.equal(rows[1][2], 4);
+  assert.equal(rows[1][3], '75.00%');
+  assert.equal(rows[1][4], 'acc1');
+  assert.equal(rows[1][5], 'p@1');
+});
+
+// ---- batchAccountQuery：局部 tk，不污染全局 session ----
+const mock = Fastify({logger: false});
+mock.post('/api/ve/7a3d1f597baf', async (req) => {
+  if (req.body?.pwd === 'wrong') return {res: {code: '401', desc: 'user or pwd error'}, output: null};
+  return {res: {code: '200', desc: null}, output: {tk: 'tk-' + req.body?.user, ul: 1}};
+});
+mock.get('/api/ve/90e72d64ee30', async (req) => {
+  const auth = req.headers.authorization || '';
+  if (!auth.startsWith('Bearer tk-')) return {res: {code: '401', desc: 'bad token'}, output: null};
+  return {res: {code: '200', desc: null}, output: {cc: 7, tc: 10, cr: '70.00%', un: 'platformName'}};
+});
+const PORT = 19095;
+process.env.TASK_PLATFORM_BASE = `http://127.0.0.1:${PORT}`;
+await mock.listen({port: PORT, host: '127.0.0.1'});
+
+const task = await import(url('../src/task-platform.mjs'));
+
+test('batchAccountQuery logs in per account with isolated tk and returns stats', async () => {
+  const r = await task.batchAccountQuery('alice', 'p@1', '2026-12-01 00:00', '2026-12-10 23:59:59');
+  assert.deepEqual(
+    {user: r.user, pwd: r.pwd, total: r.total, completed: r.completed, rate: r.rate, st: r.st, et: r.et},
+    {user: 'alice', pwd: 'p@1', total: 10, completed: 7, rate: '70.00%', st: '2026-12-01 00:00:00', et: '2026-12-10 23:59:59'}
+  );
+  assert.equal(r.platformUser, 'platformName');
+});
+
+test('batchAccountQuery does not modify the shared task-platform session', async () => {
+  assert.equal(task.taskStatus().loggedIn, false, 'batch query must not log in the global session');
+  await task.batchAccountQuery('bob', 'p@2', '2026-12-01 00:00:00', '2026-12-10 23:59:59');
+  assert.equal(task.taskStatus().loggedIn, false, 'global session stays logged out after batch query');
+});
+
+test('batchAccountQuery rejects login failure without poisoning session', async () => {
+  await assert.rejects(
+    () => task.batchAccountQuery('bad', 'wrong', '2026-12-01 00:00:00', '2026-12-10 23:59:59'),
+    (e) => /USER_OR_PWD_ERROR|401/.test(e?.code || e?.message || '')
+  );
+  assert.equal(task.taskStatus().loggedIn, false);
+});
+
+test.after(async () => { await mock.close(); });

@@ -11,14 +11,15 @@ import {runSearch} from './search.mjs';
 import {transportInfo} from './naver.mjs';
 import {
   taskStatus, taskLogin, taskLogout, taskList, taskTake, taskFetchPage, taskSubmitPage, taskSubmitAll,
-  taskQueryStats, autoStatus, autoStart, autoStop,
+  taskQueryStats, autoStatus, autoStart, autoStop, batchAccountQuery,
 } from './task-platform.mjs';
+import {parseAccountsXlsx, buildResultXlsx} from './account-xlsx.mjs';
 
 const port = Number(process.env.PORT || 18080);
 const host = process.env.HOST || '127.0.0.1';
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
 
-const app = Fastify({bodyLimit: 64 * 1024, logger: false});
+const app = Fastify({bodyLimit: 8 * 1024 * 1024, logger: false});
 const hits = new Map();
 
 function rateLimit(keyId) {
@@ -271,6 +272,64 @@ app.post('/api/task/auto/start', {
   },
 }, async (req) => autoStart(req.body));
 app.post('/api/task/auto/stop', async () => autoStop());
+
+// ===== 批量账号统计（导入 xlsx → 逐账号登录查询 → 导出 xlsx）=====
+// 上传解析：前端把 xlsx 读成 base64 传来，后端解析出账号/密码列表（不落盘、不进日志）。
+app.post('/api/batch/parse', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['file'],
+      properties: {file: {type: 'string', minLength: 1, maxLength: 6 * 1024 * 1024}},
+    },
+  },
+}, async (req) => {
+  try {
+    return {ok: true, ...parseAccountsXlsx(req.body.file)};
+  } catch (e) {
+    const code = e?.message || 'PARSE_FAILED';
+    throw new PublicError(400, code === 'EMPTY_FILE' || code === 'INVALID_XLSX' || code === 'NO_ACCOUNTS_FOUND' ? code : 'PARSE_FAILED');
+  }
+});
+// 逐账号查询：一次处理一个账号（登录拿 tk + 查询统计），前端串行调用以展示进度。
+// 用局部 tk，不污染「任务平台」页当前登录的 session；单账号失败只返回该行 error。
+app.post('/api/batch/query', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['user', 'pwd', 'st', 'et'],
+      properties: {
+        user: {type: 'string', minLength: 1, maxLength: 200},
+        pwd: {type: 'string', minLength: 1, maxLength: 500},
+        st: {type: 'string', minLength: 16, maxLength: 19},
+        et: {type: 'string', minLength: 16, maxLength: 19},
+      },
+    },
+  },
+}, async (req) => {
+  const {user, pwd, st, et} = req.body;
+  try {
+    return {ok: true, row: await batchAccountQuery(user, pwd, st, et)};
+  } catch (e) {
+    return {ok: false, row: {user, pwd, st, et, error: e?.detail || e?.code || e?.message || String(e)}};
+  }
+});
+// 导出：把查询结果生成 xlsx，返回 base64 由前端下载。
+app.post('/api/batch/export', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['rows'],
+      properties: {
+        rows: {type: 'array', maxItems: 10000, items: {
+          type: 'object', additionalProperties: true,
+          properties: {
+            user: {type: 'string'}, pwd: {type: 'string'}, st: {type: 'string'}, et: {type: 'string'},
+            total: {type: 'integer'}, completed: {type: 'integer'}, rate: {type: 'string'}, error: {type: 'string'},
+          },
+        }},
+        st: {type: 'string'}, et: {type: 'string'},
+      },
+    },
+  },
+}, async (req) => ({ok: true, file: buildResultXlsx(req.body.rows, req.body.st, req.body.et)}));
 
 // 把当前实例的管理员 Token 注入控制台，实现本机打开即自动登录（服务仅监听 127.0.0.1，
 // Token 不对外暴露；用户仍可在控制台退出登录并手动输入）。
