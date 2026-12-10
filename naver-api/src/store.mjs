@@ -36,8 +36,8 @@ function defaults() {
       demo: false,
       scheduler: {
         enabled: false,
-        startTime: '09:00',
-        stopTime: '18:00',
+        startTime: '', // 完整日期时间 YYYY-MM-DDTHH:mm，由 scheduler 默认值填充
+        stopTime: '',
         target: 0,
         intervalMs: 0,
       },

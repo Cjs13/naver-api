@@ -276,7 +276,7 @@ app.post('/api/task/auto/start', {
 }, async (req) => autoStart(req.body));
 app.post('/api/task/auto/stop', async () => autoStop());
 
-// ===== 定时任务调度（每日在设定时间点自动启动/停止自动循环）=====
+// ===== 定时任务调度（按指定日期时间一次性自动启动/停止自动循环）=====
 app.get('/api/scheduler', async () => ({config: getSchedulerConfig(), status: schedulerStatus()}));
 app.put('/api/scheduler', {
   schema: {
@@ -284,8 +284,8 @@ app.put('/api/scheduler', {
       type: 'object', additionalProperties: false,
       properties: {
         enabled: {type: 'boolean'},
-        startTime: {type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$'},
-        stopTime: {type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$'},
+        startTime: {type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T([01]\\d|2[0-3]):[0-5]\\d$'},
+        stopTime: {type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T([01]\\d|2[0-3]):[0-5]\\d$'},
         target: {type: 'integer', minimum: 0, maximum: 100000},
         intervalMs: {type: 'integer', minimum: 0, maximum: 600000},
       },

@@ -10,56 +10,109 @@ process.env.NAVER_INSTANCE = 'schedui';
 
 const sched = await import('../src/scheduler.mjs');
 
-function at(hhmm, date = '2026-12-10') {
-  const [h, m] = hhmm.split(':').map(Number);
-  const [y, mo, d] = date.split('-').map(Number);
-  return new Date(y, mo - 1, d, h, m, 0);
+function at(ymdHm, sec = 0) {
+  const [y, mo, d, h, mi] = ymdHm.split(/[-T:]/).map(Number);
+  return new Date(y, mo - 1, d, h, mi, sec);
 }
 
-test('setSchedulerConfig validates times and rejects identical start/stop', () => {
+test('setSchedulerConfig validates full datetime and rejects invalid ranges', () => {
   sched.__resetSchedulerState();
-  assert.throws(() => sched.setSchedulerConfig({startTime: '25:00'}), /SCHED_INVALID_TIME/);
-  assert.throws(() => sched.setSchedulerConfig({startTime: '09:00', stopTime: '09:00'}), /SCHED_SAME_TIME/);
+  assert.throws(() => sched.setSchedulerConfig({startTime: '2026-13-99T09:00'}), /SCHED_INVALID_TIME/);
+  assert.throws(() => sched.setSchedulerConfig({startTime: '09:00'}), /SCHED_INVALID_TIME/);
+  assert.throws(() => sched.setSchedulerConfig({startTime: '2026-12-11T09:00', stopTime: '2026-12-11T09:00'}), /SCHED_SAME_TIME/);
+  assert.throws(() => sched.setSchedulerConfig({startTime: '2026-12-11T18:00', stopTime: '2026-12-11T09:00'}), /SCHED_INVALID_RANGE/);
   assert.throws(() => sched.setSchedulerConfig({target: -1}), /SCHED_INVALID_TARGET/);
   assert.throws(() => sched.setSchedulerConfig({intervalMs: -1}), /SCHED_INVALID_INTERVAL/);
-  const cfg = sched.setSchedulerConfig({enabled: true, startTime: '09:00', stopTime: '18:00', target: 5, intervalMs: 1000});
+  const cfg = sched.setSchedulerConfig({enabled: true, startTime: '2026-12-11T09:00', stopTime: '2026-12-11T18:00', target: 5, intervalMs: 1000});
   assert.equal(cfg.enabled, true);
-  assert.equal(cfg.startTime, '09:00');
+  assert.equal(cfg.startTime, '2026-12-11T09:00');
   assert.equal(cfg.target, 5);
   assert.equal(sched.getSchedulerConfig().target, 5, '配置应持久化到 store');
 });
 
-test('scheduler fires start once at start time, stop once at stop time', () => {
+test('default config uses full datetime for tomorrow', () => {
+  const def = sched.defaultSchedulerConfig();
+  assert.match(def.startTime, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  assert.match(def.stopTime, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  assert.ok(def.stopTime > def.startTime);
+  assert.equal(def.enabled, false);
+});
+
+test('scheduler fires start once and stop once at exact datetime', () => {
   sched.__resetSchedulerState();
   const starts = [], stops = [];
   let running = false;
-  let now = at('09:00', '2026-12-11');
-  sched.setSchedulerConfig({enabled: true, startTime: '09:00', stopTime: '18:00', target: 5, intervalMs: 1000});
+  let now = at('2026-12-11T08:59');
+  sched.setSchedulerConfig({enabled: true, startTime: '2026-12-11T09:00', stopTime: '2026-12-11T18:00', target: 5, intervalMs: 1000});
   sched.__setSchedulerTestHooks({
     now: () => now,
     isRunning: () => running,
     onStart: (cfg) => { starts.push(cfg); running = true; },
     onStop: () => { stops.push(1); running = false; },
   });
+  sched.__tick(); // 未到点
+  assert.equal(starts.length, 0);
+  now = at('2026-12-11T09:00');
   sched.__tick();
   sched.__tick(); // 同一分钟第二次不应重复
   assert.equal(starts.length, 1, '启动只触发一次');
   assert.equal(starts[0].target, 5);
   assert.equal(starts[0].intervalMs, 1000);
 
-  now = at('18:00', '2026-12-11');
+  now = at('2026-12-11T18:00');
   sched.__tick();
   sched.__tick();
   assert.equal(stops.length, 1, '停止只触发一次');
+  const status = sched.schedulerStatus();
+  assert.equal(status.fired.start, true);
+  assert.equal(status.fired.stop, true);
+  sched.__resetSchedulerTestHooks();
+});
+
+test('scheduler catches up after service restart (now past start time)', () => {
+  sched.__resetSchedulerState();
+  const starts = [];
+  let running = false;
+  sched.setSchedulerConfig({enabled: true, startTime: '2026-12-12T09:00', stopTime: '2026-12-12T18:00'});
+  sched.__setSchedulerTestHooks({
+    now: () => at('2026-12-12T11:30'), // 服务 11:30 才启动，已过 09:00
+    isRunning: () => running,
+    onStart: (cfg) => { starts.push(cfg); running = true; },
+    onStop: () => { running = false; },
+  });
+  sched.__tick();
+  assert.equal(starts.length, 1, '重启后应补触发一次启动');
+  sched.__tick();
+  assert.equal(starts.length, 1, '补触发后不重复');
+  sched.__resetSchedulerTestHooks();
+});
+
+test('changing config re-arms the trigger', () => {
+  sched.__resetSchedulerState();
+  const starts = [];
+  let running = false;
+  sched.setSchedulerConfig({enabled: true, startTime: '2026-12-13T09:00', stopTime: '2026-12-13T18:00', target: 1});
+  sched.__setSchedulerTestHooks({
+    now: () => at('2026-12-13T09:30'),
+    isRunning: () => running,
+    onStart: (cfg) => { starts.push(cfg); running = true; },
+    onStop: () => { running = false; },
+  });
+  sched.__tick();
+  assert.equal(starts.length, 1);
+  // 模拟上一轮循环已结束，再改目标数量（签名变化）→ 允许再次触发
+  running = false;
+  sched.setSchedulerConfig({target: 2});
+  sched.__tick();
+  assert.equal(starts.length, 2, '修改配置后应可再次触发');
   sched.__resetSchedulerTestHooks();
 });
 
 test('scheduler skips start with skip log when autoStart throws', () => {
   sched.__resetSchedulerState();
-  let now = at('09:00', '2026-12-12');
-  sched.setSchedulerConfig({enabled: true, startTime: '09:00', stopTime: '18:00'});
+  sched.setSchedulerConfig({enabled: true, startTime: '2026-12-14T09:00', stopTime: '2026-12-14T18:00'});
   sched.__setSchedulerTestHooks({
-    now: () => now,
+    now: () => at('2026-12-14T09:00'),
     isRunning: () => false,
     onStart: () => { throw new Error('TASK_NOT_LOGGED_IN'); },
     onStop: () => {},
@@ -71,23 +124,27 @@ test('scheduler skips start with skip log when autoStart throws', () => {
   sched.__resetSchedulerTestHooks();
 });
 
-test('scheduler handles cross-midnight window (22:00 start, 06:00 stop)', () => {
+test('scheduler handles cross-midnight (start 22:00, stop next day 06:00)', () => {
   sched.__resetSchedulerState();
   const starts = [], stops = [];
   let running = false;
-  let now = at('22:00', '2026-12-13');
-  sched.setSchedulerConfig({enabled: true, startTime: '22:00', stopTime: '06:00', target: 0, intervalMs: 0});
+  sched.setSchedulerConfig({enabled: true, startTime: '2026-12-15T22:00', stopTime: '2026-12-16T06:00', target: 0, intervalMs: 0});
   sched.__setSchedulerTestHooks({
-    now: () => now,
+    now: () => at('2026-12-15T22:00'),
     isRunning: () => running,
     onStart: (cfg) => { starts.push(cfg); running = true; },
     onStop: () => { stops.push(1); running = false; },
   });
   sched.__tick(); // 22:00 启动
   assert.equal(starts.length, 1);
-  now = at('06:00', '2026-12-14'); // 次日凌晨停止
-  sched.__tick();
-  assert.equal(stops.length, 1, '跨午夜次日凌晨应触发停止');
+  sched.__setSchedulerTestHooks({
+    now: () => at('2026-12-16T06:00'),
+    isRunning: () => running,
+    onStart: (cfg) => { starts.push(cfg); running = true; },
+    onStop: () => { stops.push(1); running = false; },
+  });
+  sched.__tick(); // 次日凌晨停止
+  assert.equal(stops.length, 1, '跨天应触发停止');
   sched.__tick();
   assert.equal(stops.length, 1, '同一停止点不重复');
   sched.__resetSchedulerTestHooks();
@@ -96,9 +153,9 @@ test('scheduler handles cross-midnight window (22:00 start, 06:00 stop)', () => 
 test('scheduler disabled config does not fire', () => {
   sched.__resetSchedulerState();
   const starts = [];
-  sched.setSchedulerConfig({enabled: false, startTime: '09:00', stopTime: '18:00'});
+  sched.setSchedulerConfig({enabled: false, startTime: '2026-12-17T09:00', stopTime: '2026-12-17T18:00'});
   sched.__setSchedulerTestHooks({
-    now: () => at('09:00', '2026-12-15'),
+    now: () => at('2026-12-17T09:00'),
     isRunning: () => false,
     onStart: (cfg) => starts.push(cfg),
     onStop: () => {},

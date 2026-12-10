@@ -1,6 +1,7 @@
-// 定时任务调度器：在设定的每日时间点自动启动/停止「任务平台」的自动循环。
+// 定时任务调度器：在设定的日期时间（精确到年月日时分）自动启动/停止「任务平台」的自动循环。
 // 每个实例各自持有一份配置与运行状态（配置存各自 store.json 的 settings.scheduler，
 // 运行状态只在进程内存，重启清零）。调度器随服务进程运行，控制台页面关闭也照常生效。
+// 触发一次后按「配置签名」去重：同一组配置只触发一次；修改时间/参数后可再次触发。
 import {getState, save, addLog} from './store.mjs';
 import {autoStart, autoStop, autoStatus} from './task-platform.mjs';
 
@@ -10,7 +11,7 @@ const MAX_LOGS = 100;
 let timer = null;
 let logs = [];
 let lastAction = null;   // {type:'start'|'stop'|'skip', at, detail}
-let lastFiredDate = {start: null, stop: null}; // 'YYYY-MM-DD'，防止同一天重复触发
+let firedSig = {start: null, stop: null}; // 已触发过的配置签名，防止重复触发
 
 // 测试钩子：注入时钟与自动循环动作，避免测试等待真实时间/真实登录。
 // 生产环境这些为 null，tick 走真实 autoStart/autoStop/autoStatus。
@@ -37,18 +38,57 @@ function schedLog(msg, type = '') {
 function pad(n) { return String(n).padStart(2, '0'); }
 function localDateKey(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 function localHHMM(d) { return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+// datetime-local 的值格式：YYYY-MM-DDTHH:mm（字典序即时间序，可直接比较）
+function localDateTimeKey(d) { return `${localDateKey(d)}T${localHHMM(d)}`; }
 
+// 默认时间取「明天」的 09:00 / 18:00，避免默认日期是过去、一启用就立刻触发。
+function defaultDateAt(hhmm) {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return `${localDateKey(d)}T${hhmm}`;
+}
 export function defaultSchedulerConfig() {
-  return {enabled: false, startTime: '09:00', stopTime: '18:00', target: 0, intervalMs: 0};
+  return {enabled: false, startTime: defaultDateAt('09:00'), stopTime: defaultDateAt('18:00'), target: 0, intervalMs: 0};
+}
+
+// 旧版配置是 HH:mm（每天重复）；升级后迁移为「今天/明天」的该时刻，避免突然失效。
+function normalizeDateTime(v) {
+  if (typeof v !== 'string') return null;
+  if (/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(v)) return v;
+  if (/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) {
+    const [h, m] = v.split(':').map(Number);
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+    return `${localDateKey(d)}T${localHHMM(d)}`;
+  }
+  return null;
 }
 
 export function getSchedulerConfig() {
   const s = getState().settings.scheduler || {};
-  return {...defaultSchedulerConfig(), ...s};
+  const base = defaultSchedulerConfig();
+  return {
+    enabled: typeof s.enabled === 'boolean' ? s.enabled : base.enabled,
+    startTime: normalizeDateTime(s.startTime) || base.startTime,
+    stopTime: normalizeDateTime(s.stopTime) || base.stopTime,
+    target: Number.isInteger(s.target) ? s.target : base.target,
+    intervalMs: Number.isInteger(s.intervalMs) ? s.intervalMs : base.intervalMs,
+  };
 }
 
-function validateTime(v) {
-  return typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+// 配置签名：时间或参数变化即视为新任务，允许重新触发。
+function configSig(cfg) {
+  return `${cfg.startTime}|${cfg.stopTime}|${cfg.target}|${cfg.intervalMs}`;
+}
+
+function validateDateTime(v) {
+  if (typeof v !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d)$/.exec(v);
+  if (!m) return false;
+  const [, y, mo, d, h, mi] = m.map(Number);
+  const dt = new Date(y, mo - 1, d, h, mi, 0, 0);
+  return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
 }
 
 export function setSchedulerConfig(patch = {}) {
@@ -60,21 +100,15 @@ export function setSchedulerConfig(patch = {}) {
     target: patch.target !== undefined ? patch.target : cur.target,
     intervalMs: patch.intervalMs !== undefined ? patch.intervalMs : cur.intervalMs,
   };
-  if (!validateTime(next.startTime) || !validateTime(next.stopTime)) throw new Error('SCHED_INVALID_TIME');
+  if (!validateDateTime(next.startTime) || !validateDateTime(next.stopTime)) throw new Error('SCHED_INVALID_TIME');
   if (next.startTime === next.stopTime) throw new Error('SCHED_SAME_TIME');
+  if (next.stopTime < next.startTime) throw new Error('SCHED_INVALID_RANGE');
   if (!Number.isInteger(next.target) || next.target < 0 || next.target > 100000) throw new Error('SCHED_INVALID_TARGET');
   if (!Number.isInteger(next.intervalMs) || next.intervalMs < 0 || next.intervalMs > 600000) throw new Error('SCHED_INVALID_INTERVAL');
   getState().settings.scheduler = next;
   save();
-  schedLog(`配置已更新：${next.enabled ? '已开启' : '已关闭'}，启动 ${next.startTime} / 停止 ${next.stopTime}，目标 ${next.target}，间隔 ${next.intervalMs}ms`, 'info');
+  schedLog(`配置已更新：${next.enabled ? '已开启' : '已关闭'}，${next.startTime} 启动 / ${next.stopTime} 停止，目标 ${next.target}，间隔 ${next.intervalMs}ms`, 'info');
   return next;
-}
-
-// 判断给定 HH:mm 是否处于「运行窗口」。跨午夜时窗口 = [start,24:00) ∪ [00:00,stop)。
-function inWindow(hhmm, start, stop) {
-  if (start < stop) return hhmm >= start && hhmm < stop;
-  // 跨午夜：start > stop（start===stop 已在配置校验时拒绝）
-  return hhmm >= start || hhmm < stop;
 }
 
 function fire(type, detail) {
@@ -91,7 +125,7 @@ function doStart(cfg) {
     fire('start', `target=${cfg.target} intervalMs=${cfg.intervalMs}`);
   } catch (e) {
     const code = e?.code || e?.message || String(e);
-    // 最常见是未登录：记一条明确的跳过日志，等下一个窗口或用户登录后再手动处理。
+    // 最常见是未登录：记一条明确的跳过日志，等用户处理后修改配置再触发。
     schedLog(`到启动时间，但启动失败：${code}（请先在「任务平台」登录）`, 'err');
     fire('skip', code);
   }
@@ -113,33 +147,25 @@ function doStop() {
 function tick() {
   const cfg = getSchedulerConfig();
   if (!cfg.enabled) return;
-  const now = nowDate();
-  const hhmm = localHHMM(now);
-  const day = localDateKey(now);
+  const key = localDateTimeKey(nowDate());
+  const sig = configSig(cfg);
 
-  // 启动触发：到达 startTime 这一分钟（每天一次）。
-  if (hhmm === cfg.startTime && lastFiredDate.start !== day) {
-    lastFiredDate.start = day;
+  // 启动：到达指定时间点（含服务重启后的补触发），且该配置未触发过。
+  if (key >= cfg.startTime && firedSig.start !== sig) {
+    firedSig.start = sig;
     doStart(cfg);
   }
-  // 停止触发：到达 stopTime 这一分钟。跨午夜时 stopTime 属于「次日凌晨」，
-  // 其归属日应是触发启动那一天，用前一天日期做 key，避免与当天混淆。
-  if (hhmm === cfg.stopTime) {
-    let stopDay = day;
-    if (cfg.startTime > cfg.stopTime) {
-      stopDay = localDateKey(new Date(now.getTime() - 24 * 3600 * 1000));
-    }
-    if (lastFiredDate.stop !== stopDay) {
-      lastFiredDate.stop = stopDay;
-      doStop();
-    }
+  // 停止：到达指定时间点，且该配置未触发过。
+  if (key >= cfg.stopTime && firedSig.stop !== sig) {
+    firedSig.stop = sig;
+    doStop();
   }
 }
 
 // 供测试直接推进一次调度检查（无需等待定时器）。
 export function __tick() { tick(); }
 export function __resetSchedulerState() {
-  logs = []; lastAction = null; lastFiredDate = {start: null, stop: null};
+  logs = []; lastAction = null; firedSig = {start: null, stop: null};
   if (timer) { clearInterval(timer); timer = null; }
 }
 
@@ -161,16 +187,16 @@ export function stopScheduler() {
 
 export function schedulerStatus() {
   const cfg = getSchedulerConfig();
-  const now = nowDate();
-  const hhmm = localHHMM(now);
+  const key = localDateTimeKey(nowDate());
+  const sig = configSig(cfg);
   return {
     enabled: cfg.enabled,
     config: cfg,
     running: isRunning(),
-    inWindow: cfg.enabled ? inWindow(hhmm, cfg.startTime, cfg.stopTime) : false,
-    now: hhmm,
+    inWindow: cfg.enabled ? (key >= cfg.startTime && key < cfg.stopTime) : false,
+    now: key,
     lastAction,
-    firedToday: {start: lastFiredDate.start === localDateKey(now), stop: lastFiredDate.stop === localDateKey(now)},
+    fired: {start: firedSig.start === sig, stop: firedSig.stop === sig},
     logs: logs.slice(0, 100),
   };
 }
