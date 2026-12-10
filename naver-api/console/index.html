@@ -69,11 +69,12 @@ pre{background:#111827;color:#e5e7eb;padding:16px;border-radius:10px;overflow:au
     <button data-tab="overview" class="active">概览</button>
     <button data-tab="debug">快速调试</button>
     <button data-tab="keys">API Key 管理</button>
+    <button data-tab="adminTokens" class="hidden">管理员 Token</button>
     <button data-tab="logs">调用日志</button>
     <button data-tab="settings">接口设置</button>
     <button data-tab="task">任务平台</button>
     <button data-tab="docs">接口文档</button>
-    <div class="foot">本地运行 · 127.0.0.1</div>
+    <div class="foot" id="adminIdentity"></div>
   </aside>
   <main class="main">
     <div class="head"><div><h2 id="pageTitle">概览</h2><div class="sub" id="pageSub">服务状态与快捷入口</div></div><button class="btn ghost sm" id="logoutBtn">退出</button></div>
@@ -82,13 +83,9 @@ pre{background:#111827;color:#e5e7eb;padding:16px;border-radius:10px;overflow:au
 </div>
 <script>
 const TKEY='naver_api_admin_token';
-// 服务端在本页注入了当前实例的管理员 Token，打开即自动登录，无需手动粘贴。
-// 若用户主动登出，则本次会话不再自动填入（关闭标签页后恢复），便于切换/排查。
-const AUTO_TOKEN='__AUTOTOKEN__';
-if(AUTO_TOKEN && AUTO_TOKEN!=='__AUTOTOKEN__' && sessionStorage.getItem('naver_api_manual_logout')!=='1'){
-  localStorage.setItem(TKEY,AUTO_TOKEN);
-}
-let token=localStorage.getItem(TKEY)||'';
+let token=sessionStorage.getItem(TKEY)||'';
+localStorage.removeItem(TKEY);
+localStorage.removeItem('naver_api_task_user');
 let current='overview';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -99,29 +96,48 @@ async function api(path,options={}){
   if(options.body!==undefined&&options.body!==null&&!Object.keys(headers).some(h=>h.toLowerCase()==='content-type'))headers['Content-Type']='application/json';
   const res=await fetch('/api'+path,{...options,headers});
   let body={};try{body=await res.json();}catch{}
-  if(!res.ok)throw new Error(body.error?.message||body.error?.code||('HTTP '+res.status));
+  if(!res.ok){
+    const messages={TASK_MANUAL_BUSY:'当前账号已有操作正在执行',TASK_MANUAL_TASK_ACTIVE:'请先完成已领取的手动任务，或退出任务平台',TASK_AUTO_RUNNING:'请先停止当前账号的自动循环',TASK_ALREADY_SUBMITTED:'任务已提交完成，不会重复发送',TASK_PAGE_ALREADY_SUBMITTED:'该页已提交，不会重复发送',TASK_SUBMISSION_UNCERTAIN:'上次提交未确认，已停止重发，请在任务平台核对'};
+    throw new Error(messages[body.error?.code]||body.error?.message||body.error?.code||('HTTP '+res.status));
+  }
   return body;
 }
 function toast(msg){const el=document.createElement('div');el.className='toast';el.textContent=msg;document.body.appendChild(el);setTimeout(()=>el.remove(),2200);}
 
-$('loginBtn').onclick=async()=>{
-  token=$('tokenInput').value.trim();$('loginErr').textContent='';
-  try{await api('/login');localStorage.setItem(TKEY,token);$('login').classList.add('hidden');$('app').classList.remove('hidden');render();}
-  catch(e){$('loginErr').textContent='Token 无效：'+e.message;}
-};
+async function login(){
+  const btn=$('loginBtn');
+  if(btn.disabled)return;
+  btn.disabled=true;
+  $('loginErr').textContent='';
+  try{
+    const {admin}=await api('/login');
+    sessionStorage.setItem(TKEY,token);
+    $('adminIdentity').textContent=admin.name;
+    document.querySelector('[data-tab="adminTokens"]').classList.toggle('hidden',!admin.canManageAdminTokens);
+    $('tokenInput').value='';
+    $('login').classList.add('hidden');
+    $('app').classList.remove('hidden');
+    render();
+  }catch(e){
+    sessionStorage.removeItem(TKEY);
+    token='';
+    $('loginErr').textContent='登录失败：'+e.message;
+  }finally{btn.disabled=false;}
+}
+$('loginBtn').onclick=()=>{if(!$('loginBtn').disabled){token=$('tokenInput').value.trim();login();}};
 $('tokenInput').addEventListener('keydown',e=>{if(e.key==='Enter')$('loginBtn').click();});
-$('logoutBtn').onclick=()=>{localStorage.removeItem(TKEY);sessionStorage.setItem('naver_api_manual_logout','1');token='';$('app').classList.add('hidden');$('login').classList.remove('hidden');};
+$('logoutBtn').onclick=()=>{sessionStorage.removeItem(TKEY);location.reload();};
 document.querySelectorAll('.sidebar button[data-tab]').forEach(b=>b.onclick=()=>{
   current=b.dataset.tab;
   document.querySelectorAll('.sidebar button[data-tab]').forEach(x=>x.classList.toggle('active',x===b));
   render();
 });
 
-const titles={overview:['概览','服务状态与快捷入口'],debug:['快速调试','直接调用搜索接口并查看返回'],keys:['API Key 管理','创建、复制与吊销调用凭据'],logs:['调用日志','最近 200 条请求记录'],settings:['接口设置','会话、缓存与限流'],task:['任务平台','登录 → 领任务 → 逐页提交'],docs:['接口文档','端点、参数与调用示例']};
+const titles={overview:['概览','服务状态与快捷入口'],debug:['快速调试','直接调用搜索接口并查看返回'],keys:['API Key 管理','创建、复制与吊销调用凭据'],adminTokens:['管理员 Token','为成员签发或撤销独立登录凭据'],logs:['调用日志','最近 200 条请求记录'],settings:['接口设置','会话、缓存与限流'],task:['任务平台','登录 → 领任务 → 逐页提交'],docs:['接口文档','端点、参数与调用示例']};
 
 function render(){
   const [t,s]=titles[current];$('pageTitle').textContent=t;$('pageSub').textContent=s;
-  ({overview:renderOverview,debug:renderDebug,keys:renderKeys,logs:renderLogs,settings:renderSettings,task:renderTask,docs:renderDocs})[current]();
+  ({overview:renderOverview,debug:renderDebug,keys:renderKeys,adminTokens:renderAdminTokens,logs:renderLogs,settings:renderSettings,task:renderTask,docs:renderDocs})[current]();
 }
 
 async function renderOverview(){
@@ -193,6 +209,35 @@ async function renderKeysList(){
   }catch(e){}
 }
 async function revokeKey(id){if(!confirm('确认吊销这个 Key？使用它的客户端会立即失效。'))return;try{await api('/keys/'+encodeURIComponent(id),{method:'DELETE'});toast('已吊销');renderKeysList();}catch(e){toast(e.message);}}
+
+function renderAdminTokens(){
+  $('content').innerHTML=`<div class="card"><h3>生成管理员 Token</h3>
+    <div class="row"><label for="adminName">管理员名称</label><input id="adminName" maxlength="100" placeholder="例如：张三" style="max-width:280px"><button class="btn" id="adminCreate">生成</button></div>
+    <div class="note" style="margin-top:12px">Token 仅在生成时显示一次，请通过安全渠道私发。成员 Token 不具备管理员 Token 管理权限；每个 Token 对应独立任务账号；请一人一个 Token，不要共用。</div>
+    <div id="adminTokenNew" style="margin-top:14px"></div></div>
+    <div class="card"><h3>已生成的管理员 Token</h3><div id="adminTokenList"></div>
+    <p class="muted">首次启动生成的主管理员 Token 保持有效，不在此列表中。</p></div>`;
+  $('adminCreate').onclick=async()=>{
+    const btn=$('adminCreate');btn.disabled=true;
+    try{
+      const r=await api('/admin-tokens',{method:'POST',body:JSON.stringify({name:$('adminName').value.trim()})});
+      $('adminTokenNew').innerHTML='<div class="note">请立即复制保存：<pre>'+esc(r.token)+'</pre></div>';
+      $('adminName').value='';await renderAdminTokenList();
+    }catch(e){toast(e.message);}finally{btn.disabled=false;}
+  };
+  renderAdminTokenList();
+}
+async function renderAdminTokenList(){
+  const el=$('adminTokenList');if(!el)return;
+  try{
+    const r=await api('/admin-tokens');
+    el.innerHTML=r.tokens.length?'<table><thead><tr><th>管理员</th><th>前缀</th><th>创建时间</th><th>状态</th><th>操作</th></tr></thead><tbody>'+r.tokens.map(t=>'<tr><td>'+esc(t.name)+'</td><td>'+esc(t.prefix)+'</td><td>'+esc(t.createdAt)+'</td><td>'+(t.revokedAt?'已撤销':'有效')+'</td><td>'+(t.revokedAt?'':'<button class="btn danger sm" data-admin-revoke="'+esc(t.id)+'">撤销</button>')+'</td></tr>').join('')+'</tbody></table>':'暂无管理员 Token';
+    el.querySelectorAll('[data-admin-revoke]').forEach(btn=>btn.onclick=async()=>{
+      if(!confirm('撤销后该 Token 将立即失效，确定继续？'))return;
+      try{await api('/admin-tokens/'+encodeURIComponent(btn.dataset.adminRevoke),{method:'DELETE'});toast('已撤销');await renderAdminTokenList();}catch(e){toast(e.message);}
+    });
+  }catch(e){el.textContent=e.message;}
+}
 
 async function renderLogs(){
   $('content').innerHTML='<div class="card"><h3>最近调用</h3><div id="logList"><div class="muted">加载中...</div></div></div>';
@@ -289,7 +334,6 @@ async function renderSettings(){
 }
 
 let taskState={loggedIn:false,user:'',task:null,tasks:[],logs:[],running:false};
-const TKEY_TASK_USER='naver_api_task_user';
 
 function taskLog(msg,type){
   taskState.logs.unshift({time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),msg,type:type||''});
@@ -309,7 +353,7 @@ async function refreshTaskState(){
 function renderTask(){
   $('content').innerHTML=`
     <div class="card"><h3>1. 登录任务平台</h3>
-      <div class="row"><div style="flex:1;min-width:180px"><label>账号</label><input id="taskUser" value="${esc(localStorage.getItem(TKEY_TASK_USER)||'')}" placeholder="任务平台账号" autocomplete="off"></div>
+      <div class="row"><div style="flex:1;min-width:180px"><label>账号</label><input id="taskUser" placeholder="任务平台账号" autocomplete="off"></div>
       <div style="flex:1;min-width:180px"><label>密码</label><input id="taskPwd" type="password" placeholder="任务平台密码" autocomplete="off"></div>
       <div style="align-self:end"><button class="btn" id="taskLoginBtn">登录</button> <button class="btn ghost" id="taskLogoutBtn">退出</button></div></div>
       <div id="taskLoginInfo" style="margin-top:12px"></div>
@@ -350,14 +394,16 @@ function renderTask(){
     if(!user||!pwd){toast('请填写账号和密码');return;}
     const btn=$('taskLoginBtn');btn.disabled=true;btn.textContent='登录中...';
     try{const r=await api('/task/login',{method:'POST',body:JSON.stringify({user,pwd})});
-      localStorage.setItem(TKEY_TASK_USER,user);
+      $('taskPwd').value='';
       taskState.user=user;taskState.loggedIn=true;taskState.task=null;taskState.tasks=[];
       taskLog('登录成功：'+user+'（ul='+esc(String(r.ul))+'）');paintTaskLogin();paintTaskInfo();paintTaskList();loadTaskList();
     }catch(e){taskLog('登录失败：'+e.message,'err');toast('登录失败：'+e.message);}
     finally{btn.disabled=false;btn.textContent='登录';}
   };
-  $('taskLogoutBtn').onclick=async()=>{try{await api('/task/logout',{method:'POST'});}catch{}
-    taskState.loggedIn=false;taskState.user='';taskState.task=null;taskState.tasks=[];taskLog('已退出任务平台');paintTaskLogin();paintTaskInfo();paintTaskList();};
+  $('taskLogoutBtn').onclick=async()=>{try{
+    await api('/task/logout',{method:'POST'});
+    taskState.loggedIn=false;taskState.user='';taskState.task=null;taskState.tasks=[];taskLog('已退出任务平台');paintTaskLogin();paintTaskInfo();paintTaskList();
+  }catch(e){toast(e.message);}};
   $('taskTakeBtn').onclick=async()=>{
     const btn=$('taskTakeBtn');btn.disabled=true;btn.textContent='领取中...';
     try{const r=await api('/task/take',{method:'POST'});
@@ -585,7 +631,7 @@ GET  /health</pre>
     </tbody></table></div>`;
 }
 
-if(token){$('login').classList.add('hidden');$('app').classList.remove('hidden');render();}
+if(token)login();
 </script>
 </body>
 </html>

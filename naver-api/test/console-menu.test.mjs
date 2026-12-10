@@ -64,7 +64,7 @@ test('start-many launches N instances with distinct ports and isolated data', {c
   }
 });
 
-test('console HTML has auto-login token injected and placeholder replaced', {concurrency: false}, async () => {
+test('console HTML resolves instance placeholders without exposing the primary token', {concurrency: false}, async () => {
   const dataRoot = mkdtempSync(join(tmpdir(), 'naver-autologin-'));
   const prefix = 'al' + Math.floor(Math.random() * 100000);
   const startPort = await freePort();
@@ -75,11 +75,9 @@ test('console HTML has auto-login token injected and placeholder replaced', {con
     assert.ok(name, 'instance should be in start output');
     const token = readFileSync(join(dataRoot, name, 'admin-token.txt'), 'utf8').trim();
     const html = await (await fetch(`http://127.0.0.1:${startPort}/`)).text();
-    assert.ok(html.includes(`const AUTO_TOKEN='${token}'`), 'auto token must match admin-token.txt');
+    assert.ok(token && !html.includes(token), 'unauthenticated console must not embed the primary token');
     assert.ok(!html.includes('__AUTOTOKEN__'), 'no unresolved placeholder');
     assert.ok(!html.includes('__INSTANCE__') && !html.includes('__DATA_DIR__'), 'no unresolved placeholders');
-    assert.ok(html.includes('localStorage.setItem(TKEY,AUTO_TOKEN)'));
-    assert.ok(html.includes('naver_api_manual_logout'));
     run(['stop', name]);
   } finally {
     stopByPrefix(prefix);

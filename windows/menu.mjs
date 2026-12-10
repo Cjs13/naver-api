@@ -1,4 +1,4 @@
-// 交互式总控台：多开 / 新建单个实例 / 打开控制台(自动登录) / 停止全部 / 选择停止 / 查看状态。
+// 交互式总控台：多开 / 新建单个实例 / 打开控制台 / 停止全部 / 选择停止 / 查看状态。
 // 由 总控台.cmd 启动；也可直接 node windows/menu.mjs 运行。
 // 根目录只保留 总控台.cmd 一个入口，其余操作全部集成在本菜单。
 import {spawn, spawnSync} from 'node:child_process';
@@ -66,7 +66,7 @@ async function menuMain() {
     header();
     console.log('  1) 多开实例（输入数量，自动分配端口并启动）');
     console.log('  2) 新建 / 启动单个实例（自定义实例名和端口）');
-    console.log('  3) 打开控制台（自动登录，免输 Token）');
+    console.log('  3) 打开控制台');
     console.log('  4) 停止全部实例');
     console.log('  5) 选择部分实例停止');
     console.log('  6) 查看实例列表 / 状态详情');
@@ -97,7 +97,7 @@ async function menuMain() {
               const ans = (await ask('\n  是否打开全部控制台？[y/N]: ')).trim().toLowerCase();
               if (ans === 'y' || ans === 'yes') {
                 for (const x of running) openBrowser(`http://127.0.0.1:${x.port}/`);
-                console.log(`  已打开 ${running.length} 个控制台（已自动登录）。`);
+                console.log(`  已打开 ${running.length} 个控制台。`);
               }
             }
           }
@@ -118,7 +118,7 @@ async function menuMain() {
             const ans = (await ask('\n  是否打开该实例的控制台？[Y/n]: ')).trim().toLowerCase();
             if (ans !== 'n' && ans !== 'no') {
               openBrowser(`http://127.0.0.1:${port}/`);
-              console.log('  已打开控制台（自动登录，无需输入 Token）。');
+              console.log('  已打开控制台。');
             }
             console.log(`  管理员 Token: naver-api/data/${name}/admin-token.txt`);
           } else {

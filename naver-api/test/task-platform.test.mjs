@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
-import {rmSync} from 'node:fs';
+import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const submitted = [];
-let nextTaskMode = 'normal'; // normal | firstDone
+let nextTaskMode = 'normal'; // normal | firstDone | unknown
 let takeFailDesc = null; // 非空时模拟平台拒绝，验证原始 desc 透传
 const mock = Fastify({logger: false});
 mock.post('/api/ve/7a3d1f597baf', async (req) => {
@@ -38,6 +38,7 @@ mock.get('/api/ve/362b39b733dd', async (req) => {
 mock.post('/api/ve/dd56a31a7b86', async (req) => {
   const page = req.body?.res?.page;
   submitted.push({page, taskId: req.body?.res?.taskId, link: req.body?.res?.link, source: req.body?.res?.source, dataType: typeof req.body?.res?.data});
+  if (nextTaskMode === 'unknown') return {res: {code: '200'}, output: {}};
   const taskComplete = nextTaskMode === 'firstDone' ? page === 1 : page >= 2;
   return {res: {code: '200', desc: null}, output: {id: req.body?.res?.taskId ?? 'TASK1', result: 'SUCCESS', desc: taskComplete ? 'task complete' : 'page complete'}};
 });
@@ -53,6 +54,9 @@ mock.get('/api/ve/90e72d64ee30', async (req) => {
 mock.get('/naver', async () => ({products: [{id: 1}]}));
 
 const port = 19092;
+const testDataRoot = mkdtempSync(join(tmpdir(), 'naver-task-test-'));
+process.env.NAVER_DATA_ROOT = testDataRoot;
+process.env.NAVER_INSTANCE = 'test';
 process.env.TASK_PLATFORM_BASE = `http://127.0.0.1:${port}`;
 
 const {getState} = await import(pathToFileURL(join(import.meta.dirname, '../src/store.mjs')).href);
@@ -164,7 +168,9 @@ test('task platform full flow', async (t) => {
       const r1 = await task.taskSubmitPage(1);
       assert.equal(r1.pageComplete, true);
       assert.equal(r1.taskComplete, false);
+      await assert.rejects(() => task.taskSubmitPage(1), (e) => e.code === 'TASK_PAGE_ALREADY_SUBMITTED');
       const r2 = await task.taskSubmitPage(2);
+      await assert.rejects(() => task.taskSubmitPage(3), (e) => e.code === 'TASK_ALREADY_SUBMITTED');
       assert.equal(r2.taskComplete, true);
 
       const done = [];
@@ -182,6 +188,8 @@ test('task platform full flow', async (t) => {
     });
 
     await t.test('submit all iterates every task in the list', async () => {
+      await task.taskLogin('batch-tester', 'right');
+      await task.taskList();
       submitted.length = 0;
       const r = await task.taskSubmitAll();
       assert.equal(r.total, 2);
@@ -202,7 +210,7 @@ test('task platform full flow', async (t) => {
     };
 
     await t.test('auto loop completes target tasks and stops at task complete', async () => {
-      await task.taskLogin('tester', 'right');
+      await task.taskLogin('auto-tester', 'right');
       nextTaskMode = 'normal';
       submitted.length = 0;
       const s0 = await task.autoStart({target: 2, intervalMs: 0});
@@ -218,7 +226,7 @@ test('task platform full flow', async (t) => {
     });
 
     await t.test('auto loop skips later pages when first page returns task complete', async () => {
-      await task.taskLogin('tester', 'right');
+      await task.taskLogin('first-page-tester', 'right');
       nextTaskMode = 'firstDone';
       submitted.length = 0;
       await task.autoStart({target: 1, intervalMs: 0});
@@ -274,7 +282,7 @@ test('task platform full flow', async (t) => {
     });
 
     await t.test('V7 submit all skips already completed tasks', async () => {
-      await task.taskLogin('tester', 'right');
+      await task.taskLogin('dedupe-tester', 'right');
       await task.taskList();
       submitted.length = 0;
       nextTaskMode = 'normal';
@@ -286,6 +294,22 @@ test('task platform full flow', async (t) => {
       assert.equal(second.completed, 0);
       assert.equal(second.results.every((x) => x.skipped), true);
       assert.equal(submitted.length, 0, 'completed tasks must not be submitted again');
+    });
+
+    await t.test('unknown acknowledgement blocks resubmission from another session for the same account', async () => {
+      await task.taskLogin('uncertain-tester', 'right');
+      await task.taskTake();
+      const second = task.createTaskPlatform();
+      await second.taskLogin('uncertain-tester', 'right');
+      await second.taskTake();
+      const before = submitted.length;
+      nextTaskMode = 'unknown';
+      try {
+        const outcomes = await Promise.allSettled([task.taskSubmitPage(1), second.taskSubmitPage(1)]);
+        assert(outcomes.every(r => r.status === 'rejected' && r.reason.code === 'TASK_SUBMISSION_UNCERTAIN'));
+        await assert.rejects(() => second.taskSubmitPage(2), (e) => e.code === 'TASK_SUBMISSION_UNCERTAIN');
+        assert.equal(submitted.length, before + 1);
+      } finally { nextTaskMode = 'normal'; }
     });
 
     await t.test('auto start requires login', async () => {
@@ -300,5 +324,6 @@ test('task platform full flow', async (t) => {
     });
   } finally {
     await mock.close();
+    rmSync(testDataRoot, {recursive: true, force: true});
   }
 });

@@ -2,17 +2,14 @@ import Fastify from 'fastify';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {
-  getState, save, adminToken, wasTokenGenerated, verifyAdminToken,
-  createKey, findKeyByToken, revokeKey, addLog, publicKeyView,
+  getState, save, adminToken, wasTokenGenerated, adminIdentity,
+  createKey, findKeyByToken, revokeKey, addLog, publicKeyView, createAdminToken, revokeAdminToken,
   instanceName, dataRelativeDir,
 } from './store.mjs';
 import {PublicError} from './security.mjs';
 import {runSearch} from './search.mjs';
 import {transportInfo} from './naver.mjs';
-import {
-  taskStatus, taskLogin, taskLogout, taskList, taskTake, taskFetchPage, taskSubmitPage, taskSubmitAll,
-  taskQueryStats, autoStatus, autoStart, autoStop,
-} from './task-platform.mjs';
+import {createTaskPlatform} from './task-platform.mjs';
 
 const port = Number(process.env.PORT || 18080);
 const host = process.env.HOST || '127.0.0.1';
@@ -20,6 +17,16 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invali
 
 const app = Fastify({bodyLimit: 64 * 1024, logger: false});
 const hits = new Map();
+const taskAccounts = new Map();
+
+function taskFor(req) {
+  const id = req.admin.id;
+  if (!req.admin.canManageAdminTokens && !getState().adminTokens.some(t => t.id === id && !t.revokedAt)) {
+    throw new PublicError(401, 'UNAUTHORIZED');
+  }
+  if (!taskAccounts.has(id)) taskAccounts.set(id, createTaskPlatform());
+  return taskAccounts.get(id);
+}
 
 function rateLimit(keyId) {
   const limit = Math.max(1, Number(getState().settings.rateLimit) || 60);
@@ -53,11 +60,14 @@ app.addHook('onRequest', async (req, reply) => {
     key.lastUsedAt = new Date().toISOString();
     save();
   }
-  if (path.startsWith('/api/')) {
-    reply.header('Cache-Control', 'no-store');
-    const match = /^Bearer (.+)$/.exec(req.headers.authorization || '');
-    if (!match || !verifyAdminToken(match[1])) throw new PublicError(401, 'UNAUTHORIZED');
-  }
+  if (path.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
+});
+
+app.addHook('preValidation', async (req) => {
+  if (!(req.raw.url || '').startsWith('/api/')) return;
+  const match = /^Bearer (.+)$/.exec(req.headers.authorization || '');
+  req.admin = match ? adminIdentity(match[1]) : null;
+  if (!req.admin) throw new PublicError(401, 'UNAUTHORIZED');
 });
 
 app.addHook('onResponse', async (req, reply) => {
@@ -130,7 +140,32 @@ app.get('/v1/search/:searchId', {
   };
 });
 
-app.get('/api/login', async () => ({ok: true, transport: transportInfo()}));
+app.get('/api/login', async (req) => ({ok: true, admin: req.admin, transport: transportInfo()}));
+
+async function requireTokenManager(req) {
+  if (!req.admin.canManageAdminTokens) throw new PublicError(403, 'FORBIDDEN');
+}
+
+app.get('/api/admin-tokens', {preHandler: requireTokenManager}, async () => ({tokens: getState().adminTokens.map(publicKeyView)}));
+app.post('/api/admin-tokens', {
+  preHandler: requireTokenManager,
+  schema: {body: {
+    type: 'object', additionalProperties: false, required: ['name'],
+    properties: {name: {type: 'string', minLength: 1, maxLength: 100, pattern: '\\S'}},
+  }},
+}, async (req) => createAdminToken(req.body.name));
+app.delete('/api/admin-tokens/:id', {
+  preHandler: requireTokenManager,
+  schema: {params: {
+    type: 'object', required: ['id'],
+    properties: {id: {type: 'string', minLength: 1, maxLength: 64}},
+  }},
+}, async (req) => {
+  if (!revokeAdminToken(req.params.id)) throw new PublicError(404, 'NOT_FOUND');
+  taskAccounts.get(req.params.id)?.dispose();
+  taskAccounts.delete(req.params.id);
+  return {ok: true};
+});
 
 app.get('/api/overview', async () => {
   const state = getState();
@@ -200,7 +235,7 @@ app.post('/api/test', {
   },
 }, async (req) => runSearch(req.body.query, req.body.page, {refresh: req.body.refresh}));
 
-app.get('/api/task/status', async () => taskStatus());
+app.get('/api/task/status', async (req) => taskFor(req).taskStatus());
 app.post('/api/task/login', {
   schema: {
     body: {
@@ -208,11 +243,11 @@ app.post('/api/task/login', {
       properties: {user: {type: 'string', minLength: 1, maxLength: 200}, pwd: {type: 'string', minLength: 1, maxLength: 500}},
     },
   },
-}, async (req) => taskLogin(req.body.user, req.body.pwd));
-app.post('/api/task/logout', async () => taskLogout());
+}, async (req) => taskFor(req).taskLogin(req.body.user, req.body.pwd));
+app.post('/api/task/logout', async (req) => taskFor(req).taskLogout());
 // 官方 GET /api/ve/0660eeaca518，无入参，Bearer tk + referer /task_list。
-app.get('/api/task/list', async () => taskList());
-app.post('/api/task/take', async () => taskTake());
+app.get('/api/task/list', async (req) => taskFor(req).taskList());
+app.post('/api/task/take', async (req) => taskFor(req).taskTake());
 app.post('/api/task/fetch', {
   schema: {
     body: {
@@ -220,7 +255,7 @@ app.post('/api/task/fetch', {
       properties: {page: {type: 'integer', minimum: 1, maximum: 3}},
     },
   },
-}, async (req) => taskFetchPage(req.body.page));
+}, async (req) => taskFor(req).taskFetchPage(req.body.page));
 app.post('/api/task/submit', {
   schema: {
     body: {
@@ -228,9 +263,9 @@ app.post('/api/task/submit', {
       properties: {page: {type: 'integer', minimum: 1, maximum: 3}, data: {type: 'string', minLength: 1, maxLength: 8 * 1024 * 1024}},
     },
   },
-}, async (req) => taskSubmitPage(req.body.page, req.body.data));
+}, async (req) => taskFor(req).taskSubmitPage(req.body.page, req.body.data));
 // 按任务列表逐项提交：每个任务从第一页开始，收到 task complete 才进入下一个。
-app.post('/api/task/submit/all', async () => taskSubmitAll());
+app.post('/api/task/submit/all', async (req) => taskFor(req).taskSubmitAll());
 
 // 与任务平台官方 cURL 同款：GET 查询字符串，参数名/顺序/编码保持一致，值不带引号。
 // 例：GET /api/task/query?et=2026-12-09+23:59:59&st=2026-12-09+00:00:00
@@ -244,7 +279,7 @@ const taskQuerySchema = {
     },
   },
 };
-app.get('/api/task/query', {schema: taskQuerySchema}, async (req) => taskQueryStats(req.query.st, req.query.et));
+app.get('/api/task/query', {schema: taskQuerySchema}, async (req) => taskFor(req).taskQueryStats(req.query.st, req.query.et));
 // 兼容旧调用方：仍可用 POST JSON，但控制台已统一改为上面的 GET。
 app.post('/api/task/query', {
   schema: {
@@ -256,9 +291,9 @@ app.post('/api/task/query', {
       },
     },
   },
-}, async (req) => taskQueryStats(req.body.st, req.body.et));
+}, async (req) => taskFor(req).taskQueryStats(req.body.st, req.body.et));
 
-app.get('/api/task/auto/status', async () => autoStatus());
+app.get('/api/task/auto/status', async (req) => taskFor(req).autoStatus());
 app.post('/api/task/auto/start', {
   schema: {
     body: {
@@ -269,15 +304,12 @@ app.post('/api/task/auto/start', {
       },
     },
   },
-}, async (req) => autoStart(req.body));
-app.post('/api/task/auto/stop', async () => autoStop());
+}, async (req) => taskFor(req).autoStart(req.body));
+app.post('/api/task/auto/stop', async (req) => taskFor(req).autoStop());
 
-// 把当前实例的管理员 Token 注入控制台，实现本机打开即自动登录（服务仅监听 127.0.0.1，
-// Token 不对外暴露；用户仍可在控制台退出登录并手动输入）。
 const consoleHtml = readFileSync(fileURLToPath(new URL('../console/index.html', import.meta.url)), 'utf8')
   .replaceAll('__INSTANCE__', instanceName)
-  .replaceAll('__DATA_DIR__', dataRelativeDir)
-  .replaceAll('__AUTOTOKEN__', adminToken());
+  .replaceAll('__DATA_DIR__', dataRelativeDir);
 for (const path of ['/', '/console', '/console/']) {
   app.get(path, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store')
@@ -298,7 +330,10 @@ app.get('/openapi.json', async () => ({
   components: {securitySchemes: {bearerAuth: {type: 'http', scheme: 'bearer'}}},
 }));
 
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void app.close(); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+  for (const task of taskAccounts.values()) task.dispose();
+  void app.close();
+});
 
 const token = adminToken();
 await app.listen({host, port});

@@ -2,7 +2,7 @@ import {mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, chmodSyn
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
-import {digest, secret} from './security.mjs';
+import {digest, secret, equalDigest} from './security.mjs';
 
 // V5 多开：每个实例用自己的数据目录，避免多个进程同时写同一个 store.json / token。
 // 可用 NAVER_INSTANCE 指定实例名，用 NAVER_DATA_ROOT 把整个 data 根目录挪到别处。
@@ -26,6 +26,8 @@ function defaults() {
   return {
     version: 2,
     adminTokenHash: null,
+    adminTokens: [],
+    taskSubmissionLedger: {},
     keys: [],
     settings: {
       sessionHeaders: {},
@@ -79,9 +81,33 @@ export function adminToken() {
   return token;
 }
 
-export function verifyAdminToken(value) {
-  if (!state.adminTokenHash || typeof value !== 'string') return false;
-  return digest(value) === state.adminTokenHash;
+export function adminIdentity(value) {
+  if (typeof value !== 'string' || value.length > 256) return null;
+  const hash = digest(value);
+  if (equalDigest(hash, state.adminTokenHash ?? '')) return {id: 'primary-admin', name: '主管理员', canManageAdminTokens: true};
+  const record = state.adminTokens.find((t) => !t.revokedAt && equalDigest(hash, t.hash));
+  return record ? {id: record.id, name: record.name, canManageAdminTokens: false} : null;
+}
+
+export function createAdminToken(name) {
+  if (typeof name !== 'string' || !name.trim() || name.length > 100) throw new Error('INVALID_ADMIN_NAME');
+  const id = randomUUID();
+  const token = `na_${id}_${secret()}`;
+  const record = {
+    id, name: name.trim(), prefix: `na_${id.slice(0, 8)}`, hash: digest(token),
+    createdAt: new Date().toISOString(), revokedAt: null,
+  };
+  state.adminTokens.push(record);
+  save();
+  return {...publicKeyView(record), token};
+}
+
+export function revokeAdminToken(id) {
+  const record = state.adminTokens.find((t) => t.id === id && !t.revokedAt);
+  if (!record) return false;
+  record.revokedAt = new Date().toISOString();
+  save();
+  return true;
 }
 
 export function createKey(name) {

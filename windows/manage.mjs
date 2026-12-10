@@ -252,7 +252,7 @@ export async function main([action, ...args]) {
   }
 
   // 批量启动：start-many <count> [startPort] [prefix]
-  // 自动分配不冲突端口、自动命名、逐个启动，并打印每个实例的控制台地址（打开即自动登录）。
+  // 自动分配不冲突端口、自动命名、逐个启动，并打印每个实例的控制台地址。
   if (action === 'start-many') {
     const count = normalizeCount(args[0]);
     const startPort = normalizePort(args[1] ?? 18081);
