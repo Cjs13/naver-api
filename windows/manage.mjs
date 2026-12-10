@@ -1,5 +1,5 @@
 import {spawn, spawnSync} from 'node:child_process';
-import {mkdirSync, existsSync, readFileSync, writeFileSync, openSync, closeSync, unlinkSync, readdirSync} from 'node:fs';
+import {mkdirSync, existsSync, readFileSync, writeFileSync, openSync, closeSync, unlinkSync, readdirSync, rmSync} from 'node:fs';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {join, resolve} from 'node:path';
 import net from 'node:net';
@@ -58,7 +58,14 @@ export function parseInstanceArgs(args = [], env = process.env) {
     portFile: join(instanceDir, instance + '.port'),
     logFile: join(instanceDir, instance + '.log'),
     dataRootFile: join(instanceDir, instance + '.dataroot'),
+    metaFile: join(instanceDir, instance + '.meta'),
   };
+}
+
+// 永久实例档案：停止实例时只删 .pid/.port/.dataroot，保留 .meta 以便「打开历史实例」。
+function persistMeta(cfg) {
+  mkdirSync(instanceDir, {recursive: true});
+  writeFileSync(cfg.metaFile, JSON.stringify({instance: cfg.instance, port: cfg.port, dataRoot: cfg.dataRoot}, null, 2));
 }
 
 function alive(pid) {
@@ -127,7 +134,8 @@ function buildCfg(args, env = process.env) {
   if (!env.NAVER_DATA_ROOT && existsSync(cfg.dataRootFile)) {
     const savedRoot = readFileSync(cfg.dataRootFile, 'utf8').trim();
     if (savedRoot) {
-      cfg.dataDir = join(savedRoot, cfg.instance);
+      cfg.dataRoot = resolve(savedRoot);
+      cfg.dataDir = join(cfg.dataRoot, cfg.instance);
       cfg.dataRelativeDir = cfg.dataDir;
     }
   }
@@ -164,15 +172,15 @@ async function startOne(cfg, healthTimeoutMs = 5000) {
     console.log(`Already running: ${cfg.instance} (PID ${pid}) - http://127.0.0.1:${cfg.port}/`);
     if (!body || body.instance !== cfg.instance) console.log('Warning: health check did not match this instance; run status to inspect.');
     console.log(`Admin token: ${cfg.dataRelativeDir}/admin-token.txt`);
+    persistMeta(cfg);
     return {status: 'already', instance: cfg.instance, port: cfg.port};
   }
   if (!existsSync(join(apiDir, 'node_modules', 'fastify'))) throw new Error('SETUP_REQUIRED: run npm run setup first');
   if (!(await portFree(cfg.port))) throw new Error(`PORT_IN_USE: ${cfg.port} is occupied`);
 
   const out = openSync(cfg.logFile, 'a');
-  const childEnv = {...process.env, NAVER_INSTANCE: cfg.instance, PORT: String(cfg.port)};
-  if (process.env.NAVER_DATA_ROOT) childEnv.NAVER_DATA_ROOT = process.env.NAVER_DATA_ROOT;
-  else delete childEnv.NAVER_DATA_ROOT;
+  // 历史实例重启时必须带上它原来的数据根目录，否则会读不到原 Token / 配置。
+  const childEnv = {...process.env, NAVER_INSTANCE: cfg.instance, PORT: String(cfg.port), NAVER_DATA_ROOT: cfg.dataRoot};
   const child = spawn(process.execPath, [join(apiDir, 'src', 'server.mjs')], {
     cwd: apiDir, detached: true, windowsHide: true,
     stdio: ['ignore', out, out], env: childEnv,
@@ -200,6 +208,7 @@ async function startOne(cfg, healthTimeoutMs = 5000) {
     }
     throw new Error(`START_FAILED: ${cfg.instance} did not become healthy on port ${cfg.port}. See ${cfg.logFile}`);
   }
+  persistMeta(cfg);
   console.log(`Started: ${cfg.instance} (PID ${child.pid}) - http://127.0.0.1:${cfg.port}/`);
   console.log(`Admin token: ${cfg.dataRelativeDir}/admin-token.txt | log: ${join('.windows', 'instances', cfg.instance + '.log')}`);
   return {status: 'started', instance: cfg.instance, port: cfg.port, pid: child.pid};
@@ -225,9 +234,70 @@ function pickInstanceNames(prefix, count) {
   return names;
 }
 
+// 汇总所有历史实例：优先读 .meta 永久档案，再补充 data 目录下遗留的实例。
+async function collectHistory() {
+  const found = new Map();
+  const defaultRoot = join(apiDir, 'data');
+  for (const file of readdirSync(instanceDir)) {
+    if (!file.endsWith('.meta')) continue;
+    try {
+      const meta = JSON.parse(readFileSync(join(instanceDir, file), 'utf8'));
+      if (!meta.instance) continue;
+      found.set(meta.instance, {
+        instance: meta.instance,
+        port: Number(meta.port) || DEFAULT_PORT,
+        dataRoot: meta.dataRoot || defaultRoot,
+      });
+    } catch {}
+  }
+  // 兼容旧版本：只有 data 目录、没有 .meta 的实例也纳入（端口用 .port 或默认值）。
+  for (const root of new Set([defaultRoot, ...[...found.values()].map((x) => x.dataRoot)])) {
+    let dirs = [];
+    try { dirs = readdirSync(root, {withFileTypes: true}).filter((d) => d.isDirectory()).map((d) => d.name); } catch {}
+    for (const instance of dirs) {
+      if (found.has(instance) || !/^[A-Za-z0-9_-]{1,40}$/.test(instance)) continue;
+      const portFile = join(instanceDir, instance + '.port');
+      const port = existsSync(portFile) ? Number(readFileSync(portFile, 'utf8').trim()) : DEFAULT_PORT;
+      found.set(instance, {instance, port: Number.isInteger(port) ? port : DEFAULT_PORT, dataRoot: root});
+    }
+  }
+  const list = [];
+  for (const cfg of found.values()) {
+    const body = await health(cfg.instance, cfg.port);
+    list.push({...cfg, running: body?.instance === cfg.instance});
+  }
+  return list;
+}
+
+// 输出 instance|port|dataRoot|running，供交互菜单「打开历史实例 / 清除数据」解析。
+async function listHistory() {
+  for (const cfg of await collectHistory()) {
+    console.log(`${cfg.instance}|${cfg.port}|${cfg.dataRoot}|${cfg.running ? 'running' : 'stopped'}`);
+  }
+}
+
+// 彻底清除一个实例：先停止（校验实例名，避免误杀），再删除数据目录和全部状态档案。
+async function cleanInstance(cfg) {
+  const pid = readPid(cfg.pidFile);
+  if (pid && alive(pid)) {
+    const body = await health(cfg.instance, cfg.port);
+    if (body && body.instance !== cfg.instance) {
+      throw new Error(`REFUSED: port ${cfg.port} is serving instance "${body.instance}", not "${cfg.instance}"`);
+    }
+  }
+  await stopInstance(cfg);
+  const targets = [
+    cfg.dataDir, cfg.pidFile, cfg.portFile, cfg.dataRootFile, cfg.metaFile, cfg.logFile,
+  ];
+  for (const target of targets) {
+    if (target) rmSync(target, {recursive: true, force: true});
+  }
+  return cfg.instance;
+}
+
 export async function main([action, ...args]) {
-  if (!['setup', 'start', 'start-many', 'stop', 'stopall', 'status', 'list', 'urls'].includes(action)) {
-    throw new Error('Usage: manage.mjs setup|start|start-many|stop|stopall|status|list|urls [instance] [port]');
+  if (!['setup', 'start', 'start-many', 'stop', 'stopall', 'status', 'list', 'urls', 'history', 'clean', 'cleanall'].includes(action)) {
+    throw new Error('Usage: manage.mjs setup|start|start-many|stop|stopall|status|list|urls|history|clean|cleanall [instance] [port]');
   }
   mkdirSync(instanceDir, {recursive: true});
 
@@ -302,6 +372,32 @@ export async function main([action, ...args]) {
     return;
   }
 
+  // 所有历史实例（含已停止）：每行 instance|port|dataRoot|running
+  if (action === 'history') {
+    await listHistory();
+    return;
+  }
+
+  // 清除所有实例的数据（含停止、数据目录、状态档案）。
+  if (action === 'cleanall') {
+    const all = await collectHistory();
+    if (!all.length) { console.log('No instances to clean'); return; }
+    let cleaned = 0, failed = 0;
+    for (const cfg of all) {
+      try {
+        await cleanInstance(buildCfg([cfg.instance], {NAVER_DATA_ROOT: cfg.dataRoot, PORT: String(cfg.port)}));
+        console.log(`Cleaned: ${cfg.instance}`);
+        cleaned++;
+      } catch (e) {
+        failed++;
+        console.log(`Failed: ${cfg.instance} - ${e.message}`);
+      }
+    }
+    console.log(`Summary: cleaned=${cleaned} failed=${failed}`);
+    if (failed) throw new Error(`${failed} instance(s) failed to clean`);
+    return;
+  }
+
   // 机器可读实例列表：每行 instance|port|pid|running，供交互菜单解析
   if (action === 'urls') {
     const files = readdirSync(instanceDir).filter((f) => f.endsWith('.pid'));
@@ -349,6 +445,11 @@ export async function main([action, ...args]) {
 
   if (action === 'stop') {
     console.log((await stopInstance(cfg)).message);
+    return;
+  }
+
+  if (action === 'clean') {
+    console.log(`Cleaned: ${await cleanInstance(cfg)}`);
     return;
   }
 
