@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Naver API 控制台</title>
+<style>
+:root{--bg:#f5f7fa;--card:#fff;--text:#1f2937;--muted:#6b7280;--line:#e5e7eb;--brand:#2563eb;--brand2:#1e40af;--ok:#059669;--warn:#d97706;--err:#dc2626;--sidebar:#111827}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);font-size:14px}
+button,input,textarea,select{font:inherit}
+.login{max-width:420px;margin:12vh auto;background:var(--card);padding:32px;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.08)}
+.login h1{margin:0 0 6px;font-size:22px}
+.login p{color:var(--muted);margin:0 0 22px;line-height:1.6}
+.layout{display:flex;min-height:100vh}
+.sidebar{width:220px;background:var(--sidebar);color:#d1d5db;flex:none;padding:22px 14px}
+.sidebar .logo{color:#fff;font-weight:700;font-size:17px;padding:0 10px 20px;letter-spacing:.3px}
+.sidebar button{display:block;width:100%;text-align:left;background:transparent;border:0;color:#d1d5db;padding:11px 12px;border-radius:8px;cursor:pointer;margin-bottom:4px}
+.sidebar button:hover{background:#1f2937;color:#fff}
+.sidebar button.active{background:var(--brand);color:#fff}
+.sidebar .foot{position:absolute;bottom:18px;font-size:11px;color:#6b7280;padding:0 12px}
+.main{flex:1;padding:28px 34px;max-width:1180px}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
+.head h2{margin:0;font-size:22px}
+.head .sub{color:var(--muted);font-size:12px;margin-top:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px}
+.card h3{margin:0 0 14px;font-size:15px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+.stat .k{color:var(--muted);font-size:12px}
+.stat .v{font-size:26px;font-weight:700;margin-top:6px}
+label{display:block;font-size:12px;color:var(--muted);margin:12px 0 6px}
+input,textarea,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--text)}
+textarea{font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.5;resize:vertical}
+input:focus,textarea:focus,select:focus{outline:2px solid #bfdbfe;border-color:var(--brand)}
+.btn{background:var(--brand);color:#fff;border:0;border-radius:8px;padding:10px 18px;cursor:pointer;font-weight:600}
+.btn:hover{background:var(--brand2)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.ghost{background:#eef2ff;color:var(--brand)}
+.btn.danger{background:#fee2e2;color:var(--err)}
+.btn.sm{padding:6px 11px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:12px}
+code{font-family:ui-monospace,Consolas,monospace;background:#f3f4f6;padding:2px 5px;border-radius:4px;font-size:12px}
+pre{background:#111827;color:#e5e7eb;padding:16px;border-radius:10px;overflow:auto;max-height:480px;font-size:12px;line-height:1.55;margin:0}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600}
+.tag.ok{background:#d1fae5;color:var(--ok)}
+.tag.warn{background:#fef3c7;color:var(--warn)}
+.tag.err{background:#fee2e2;color:var(--err)}
+.note{background:#eff6ff;border-left:3px solid var(--brand);padding:10px 14px;border-radius:6px;color:#1e3a8a;font-size:12px;line-height:1.6}
+.muted{color:var(--muted)}
+.toast{position:fixed;right:22px;bottom:22px;background:#111827;color:#fff;padding:12px 18px;border-radius:8px;z-index:9;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="login" class="login">
+  <h1>Naver API 控制台</h1>
+  <p>输入管理员 Token。首次启动后可在 <code>__DATA_DIR__/admin-token.txt</code> 找到（当前实例：<code>__INSTANCE__</code>）。</p>
+  <input id="tokenInput" type="password" placeholder="管理员 Token" autocomplete="off">
+  <div class="row" style="margin-top:14px"><button class="btn" id="loginBtn">进入控制台</button></div>
+  <p id="loginErr" class="muted" style="margin-top:12px;color:var(--err)"></p>
+</div>
+<div id="app" class="layout hidden">
+  <aside class="sidebar">
+    <div class="logo">Naver API</div>
+    <button data-tab="overview" class="active">概览</button>
+    <button data-tab="debug">快速调试</button>
+    <button data-tab="keys">API Key 管理</button>
+    <button data-tab="logs">调用日志</button>
+    <button data-tab="settings">接口设置</button>
+    <button data-tab="task">任务平台</button>
+    <button data-tab="docs">接口文档</button>
+    <div class="foot">本地运行 · 127.0.0.1</div>
+  </aside>
+  <main class="main">
+    <div class="head"><div><h2 id="pageTitle">概览</h2><div class="sub" id="pageSub">服务状态与快捷入口</div></div><button class="btn ghost sm" id="logoutBtn">退出</button></div>
+    <div id="content"></div>
+  </main>
+</div>
+<script>
+const TKEY='naver_api_admin_token';
+let token=localStorage.getItem(TKEY)||'';
+let current='overview';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(path,options={}){
+  const headers={'Authorization':'Bearer '+token,...(options.headers||{})};
+  // 只有在确实带请求体时才声明 JSON，否则 Fastify 解析空 body 会报 INVALID_REQUEST。
+  if(options.body!==undefined&&options.body!==null&&!Object.keys(headers).some(h=>h.toLowerCase()==='content-type'))headers['Content-Type']='application/json';
+  const res=await fetch('/api'+path,{...options,headers});
+  let body={};try{body=await res.json();}catch{}
+  if(!res.ok)throw new Error(body.error?.message||body.error?.code||('HTTP '+res.status));
+  return body;
+}
+function toast(msg){const el=document.createElement('div');el.className='toast';el.textContent=msg;document.body.appendChild(el);setTimeout(()=>el.remove(),2200);}
+
+$('loginBtn').onclick=async()=>{
+  token=$('tokenInput').value.trim();$('loginErr').textContent='';
+  try{await api('/login');localStorage.setItem(TKEY,token);$('login').classList.add('hidden');$('app').classList.remove('hidden');render();}
+  catch(e){$('loginErr').textContent='Token 无效：'+e.message;}
+};
+$('tokenInput').addEventListener('keydown',e=>{if(e.key==='Enter')$('loginBtn').click();});
+$('logoutBtn').onclick=()=>{localStorage.removeItem(TKEY);token='';$('app').classList.add('hidden');$('login').classList.remove('hidden');};
+document.querySelectorAll('.sidebar button[data-tab]').forEach(b=>b.onclick=()=>{
+  current=b.dataset.tab;
+  document.querySelectorAll('.sidebar button[data-tab]').forEach(x=>x.classList.toggle('active',x===b));
+  render();
+});
+
+const titles={overview:['概览','服务状态与快捷入口'],debug:['快速调试','直接调用搜索接口并查看返回'],keys:['API Key 管理','创建、复制与吊销调用凭据'],logs:['调用日志','最近 200 条请求记录'],settings:['接口设置','会话、缓存与限流'],task:['任务平台','登录 → 领任务 → 逐页提交'],docs:['接口文档','端点、参数与调用示例']};
+
+function render(){
+  const [t,s]=titles[current];$('pageTitle').textContent=t;$('pageSub').textContent=s;
+  ({overview:renderOverview,debug:renderDebug,keys:renderKeys,logs:renderLogs,settings:renderSettings,task:renderTask,docs:renderDocs})[current]();
+}
+
+async function renderOverview(){
+  $('content').innerHTML='<div class="muted">加载中...</div>';
+  try{
+    const o=await api('/overview');
+    $('content').innerHTML=`
+      <div class="grid">
+        <div class="stat"><div class="k">有效 API Key</div><div class="v">${o.activeKeys}</div></div>
+        <div class="stat"><div class="k">累计调用</div><div class="v">${o.totalCalls}</div></div>
+        <div class="stat"><div class="k">缓存搜索</div><div class="v">${o.searches}</div></div>
+        <div class="stat"><div class="k">数据模式</div><div class="v" style="font-size:19px">${o.demo?'<span class="tag warn">演示数据</span>':'<span class="tag ok">实时采集</span>'}</div></div>
+      </div>
+      <div class="card" style="margin-top:18px"><h3>会话状态</h3>
+        <p>${o.sessionReady?'<span class="tag ok">已配置</span>':'<span class="tag warn">未配置</span>'} <span class="muted">传输层：${esc(o.transport)}</span></p>
+        ${o.sessionReady?'':'<div class="note">实时采集需要先在“接口设置”里填入 Naver 搜索页请求头（Cookie / User-Agent / X-NStore-PageSession-Id）。想先体验接口，可开启演示数据模式。</div>'}
+      </div>
+      <div class="card"><h3>30 秒接入</h3>
+        <pre>curl -H "Authorization: Bearer &lt;你的 API Key&gt;" \\
+  -H "Content-Type: application/json" \\
+  -d '{"query":"无线耳机"}' \\
+  http://127.0.0.1:${o.port}/v1/search</pre>
+        <div class="row" style="margin-top:14px"><button class="btn" onclick="document.querySelector('[data-tab=keys]').click()">去创建 Key</button><button class="btn ghost" onclick="document.querySelector('[data-tab=debug]').click()">在线调试</button></div>
+      </div>`;
+  }catch(e){$('content').innerHTML='<div class="card"><span class="tag err">'+esc(e.message)+'</span></div>';}
+}
+
+function renderDebug(){
+  $('content').innerHTML=`
+    <div class="card"><h3>发起搜索</h3>
+      <div class="row"><div style="flex:2;min-width:220px"><label>关键词</label><input id="q" placeholder="例如：无线耳机"></div>
+      <div style="width:110px"><label>页码</label><input id="pg" value="1" type="number" min="1"></div>
+      <div style="width:160px"><label>调试身份</label><input value="管理员" disabled></div>
+      <div style="align-self:end"><button class="btn" id="sendBtn">发送请求</button></div></div>
+      <div id="debugResult" style="margin-top:18px"></div>
+    </div>`;
+  $('sendBtn').onclick=async()=>{
+    const btn=$('sendBtn');btn.disabled=true;btn.textContent='请求中...';
+    $('debugResult').innerHTML='<div class="muted">请求中...</div>';
+    try{
+      const body={query:$('q').value.trim(),page:Number($('pg').value)||1};
+      const data=await api('/test',{method:'POST',body:JSON.stringify(body)});
+      $('debugResult').innerHTML=`<div class="row" style="margin-bottom:10px"><span class="tag ${data.source==='demo'?'warn':'ok'}">${esc(data.source)}</span><span class="tag ${data.cached?'ok':''}">${data.cached?'缓存命中':'实时结果'}</span><span class="muted">${data.products.length} 件商品 · ${data.transport}</span></div><pre>${esc(JSON.stringify(data,null,2))}</pre>`;
+    }catch(e){$('debugResult').innerHTML='<div class="card"><span class="tag err">'+esc(e.message)+'</span></div>';}
+    finally{btn.disabled=false;btn.textContent='发送请求';}
+  };
+}
+
+function renderKeys(){
+  $('content').innerHTML=`<div class="card"><h3>创建新 Key</h3>
+    <div class="row"><input id="keyName" placeholder="用途名称，例如：店铺同步" style="max-width:320px"><button class="btn" id="createBtn">创建</button></div>
+    <div class="note" style="margin-top:12px">Key 明文只在创建时显示一次，请立即复制保存。服务端只保存哈希。</div>
+    <div id="newKey" style="margin-top:14px"></div></div>
+    <div class="card"><h3>已有 Key</h3><div id="keyList"><div class="muted">加载中...</div></div></div>`;
+  $('createBtn').onclick=async()=>{
+    try{
+      const r=await api('/keys',{method:'POST',body:JSON.stringify({name:$('keyName').value.trim()})});
+      $('newKey').innerHTML=`<div class="note">复制下面的 Key（仅显示一次）：<pre style="margin-top:10px">${esc(r.key)}</pre></div>`;
+      $('keyName').value='';renderKeysList();
+    }catch(e){toast(e.message);}
+  };
+  renderKeysList();
+}
+async function renderKeysList(){
+  try{
+    const r=await api('/keys');
+    const el=$('keyList');if(!el)return;
+    el.innerHTML=r.keys.length?`<table><thead><tr><th>名称</th><th>前缀</th><th>创建时间</th><th>状态</th><th></th></tr></thead><tbody>${r.keys.map(k=>`<tr><td>${esc(k.name)}</td><td><code>${esc(k.prefix)}…</code></td><td class="muted">${esc(k.createdAt?.slice(0,16).replace('T',' '))}</td><td>${k.revokedAt?'<span class="tag err">已吊销</span>':'<span class="tag ok">有效</span>'}</td><td>${k.revokedAt?'':`<button class="btn danger sm" onclick="revokeKey('${k.id}')">吊销</button>`}</td></tr>`).join('')}</tbody></table>`:'<div class="muted">暂无 Key</div>';
+  }catch(e){}
+}
+async function revokeKey(id){if(!confirm('确认吊销这个 Key？使用它的客户端会立即失效。'))return;try{await api('/keys/'+encodeURIComponent(id),{method:'DELETE'});toast('已吊销');renderKeysList();}catch(e){toast(e.message);}}
+
+async function renderLogs(){
+  $('content').innerHTML='<div class="card"><h3>最近调用</h3><div id="logList"><div class="muted">加载中...</div></div></div>';
+  try{
+    const r=await api('/logs');
+    $('logList').innerHTML=r.logs.length?`<table><thead><tr><th>时间</th><th>方式</th><th>路径</th><th>Key</th><th>状态</th><th>耗时</th></tr></thead><tbody>${r.logs.map(l=>`<tr><td class="muted">${esc(l.at?.slice(11,19))}</td><td>${esc(l.method)}</td><td><code>${esc(l.path)}</code></td><td class="muted">${esc(l.keyName||'-')}</td><td><span class="tag ${l.status<400?'ok':'err'}">${l.status}</span></td><td>${l.durationMs}ms</td></tr>`).join('')}</tbody></table>`:'<div class="muted">暂无调用记录</div>';
+  }catch(e){$('logList').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
+}
+
+const HEADER_ALLOW=/^(accept|accept-encoding|accept-language|content-type|cookie|priority|user-agent|sec-ch-ua(?:-[a-z-]+|-wow64)?|sec-fetch-(dest|mode|site|user)|x-nstore-page-code|x-nstore-pagesession-id)$/;
+const REQUIRED_HEADERS=['cookie','user-agent','x-nstore-pagesession-id'];
+
+function tokenizeCurlArgs(text){
+  const out=[];let cur='';let quote=null;let esc=false;
+  for(const ch of text){
+    if(esc){cur+=ch;esc=false;continue;}
+    if(ch==='\\'&&quote!=="'"){esc=true;continue;}
+    if(quote){if(ch===quote)quote=null;else cur+=ch;continue;}
+    if(ch==="'"||ch==='"'){quote=ch;continue;}
+    if(/\s/.test(ch)){if(cur){out.push(cur);cur='';}continue;}
+    cur+=ch;
+  }
+  if(cur)out.push(cur);
+  return out;
+}
+
+function parseHeadersFromCurl(text){
+  const flat=text.replace(/\\[ \t]*\r?\n[ \t]*/g,' ').replace(/\^\s*\r?\n\s*/g,' ').replace(/`\s*\r?\n\s*/g,' ').replace(/\r?\n/g,' ').trim();
+  const tokens=tokenizeCurlArgs(flat);
+  const raw={};let foundFlag=false;
+  for(let i=0;i<tokens.length;i++){
+    const t=tokens[i].trim();let v=null;
+    if(t==='-H'||t==='--header'){v=tokens[++i];foundFlag=true;}
+    else if(t.startsWith('--header=')){v=t.slice(9);foundFlag=true;}
+    else if(t.startsWith('-H=')){v=t.slice(3);foundFlag=true;}
+    else if(t==='-b'||t==='--cookie'){v=tokens[++i];foundFlag=true;if(v)raw.cookie=v.trim();continue;}
+    else if(t.startsWith('--cookie=')){foundFlag=true;raw.cookie=t.slice(9).trim();continue;}
+    if(!v)continue;
+    const m=/^([^:]+):\s*(.*)$/.exec(v.trim());
+    if(m)raw[m[1].trim().toLowerCase()]=m[2].trim();
+  }
+  if(!foundFlag){
+    for(const line of text.split(/\r?\n/)){
+      const m=/^\s*([A-Za-z0-9-]+)\s*:\s*(.*?)\s*$/.exec(line);
+      if(m)raw[m[1].toLowerCase()]=m[2];
+    }
+  }
+  const alias={'x-shp-page-code':'x-nstore-page-code','x-shp-pagesession-id':'x-nstore-pagesession-id'};
+  for(const [a,b] of Object.entries(alias)) if(raw[a]&&!raw[b]) raw[b]=raw[a];
+  const headers={};
+  for(const [k,v] of Object.entries(raw)) if(HEADER_ALLOW.test(k)) headers[k]=v;
+  const missing=REQUIRED_HEADERS.filter(k=>!headers[k]);
+  return {headers,missing,count:Object.keys(headers).length};
+}
+
+async function renderSettings(){
+  $('content').innerHTML='<div class="card"><h3>接口设置</h3><div id="settingForm"><div class="muted">加载中...</div></div></div>';
+  try{
+    const s=await api('/settings');
+    $('settingForm').innerHTML=`
+      <label>从浏览器快速粘贴（DevTools → 右键请求 → Copy as cURL）</label>
+      <textarea id="curlInput" rows="3" placeholder="curl 'https://search.shopping.naver.com/ns/v1/search/paged-composite-cards' -H 'cookie: ...' -H 'user-agent: ...' -H 'x-nstore-pagesession-id: ...'"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn ghost" id="parseBtn">解析并填入</button><span class="muted" id="parseHint">也支持直接粘贴多行 Key: Value 请求头；自动过滤无效字段并转成小写键名</span></div>
+      <label style="margin-top:14px">Naver 搜索页请求头（JSON 对象，至少包含 Cookie / User-Agent / X-NStore-PageSession-Id）</label>
+      <textarea id="headers" rows="8" placeholder='{"cookie":"...","user-agent":"...","x-nstore-pagesession-id":"..."}'>${esc(JSON.stringify(s.settings.sessionHeaders||{},null,2))}</textarea>
+      <div class="row" style="margin-top:12px"><div style="width:220px"><label>代理（可选）</label><input id="proxy" value="${esc(s.settings.proxy||'')}" placeholder="http://127.0.0.1:7890"></div>
+      <div style="width:130px"><label>缓存分钟</label><input id="cacheMinutes" type="number" min="0" max="10080" value="${s.settings.cacheMinutes}"></div>
+      <div style="width:130px"><label>每分钟限流</label><input id="rateLimit" type="number" min="1" max="10000" value="${s.settings.rateLimit}"></div>
+      <div style="width:130px"><label>最大页数</label><input id="maxPages" type="number" min="1" max="100" value="${s.settings.maxPages}"></div></div>
+      <label style="margin-top:16px"><input type="checkbox" id="demo" ${s.settings.demo?'checked':''} style="width:auto;margin-right:8px">演示数据模式（未配置会话时也能立即调试接口，返回明确标记为 demo 的示例数据）</label>
+      <div class="row" style="margin-top:16px"><button class="btn" id="saveBtn">保存设置</button></div>`;
+    $('parseBtn').onclick=()=>{
+      const text=$('curlInput').value.trim();
+      if(!text){toast('请先粘贴 cURL 内容');return;}
+      const r=parseHeadersFromCurl(text);
+      if(!r.count){toast('没有识别到请求头，请检查粘贴内容');return;}
+      $('headers').value=JSON.stringify(r.headers,null,2);
+      $('parseHint').textContent=r.missing.length
+        ?`已填入 ${r.count} 个字段，缺少必需字段：${r.missing.join(', ')}`
+        :`已填入 ${r.count} 个字段，三个必需字段齐全，可以保存`;
+      toast(r.missing.length?'已解析，但有字段缺失':'已解析并填入');
+    };
+    $('saveBtn').onclick=async()=>{
+      let headers;try{headers=JSON.parse($('headers').value||'{}');}catch{toast('请求头不是合法 JSON');return;}
+      try{
+        await api('/settings',{method:'PUT',body:JSON.stringify({
+          sessionHeaders:headers,proxy:$('proxy').value.trim(),
+          cacheMinutes:Number($('cacheMinutes').value),rateLimit:Number($('rateLimit').value),
+          maxPages:Number($('maxPages').value),demo:$('demo').checked,
+        })});toast('已保存');renderOverview();
+      }catch(e){toast(e.message);}
+    };
+  }catch(e){$('settingForm').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
+}
+
+let taskState={loggedIn:false,user:'',task:null,tasks:[],logs:[],running:false};
+const TKEY_TASK_USER='naver_api_task_user';
+
+function taskLog(msg,type){
+  taskState.logs.unshift({time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),msg,type:type||''});
+  if(taskState.logs.length>200)taskState.logs.pop();
+  const box=$('taskLogBox');if(box)box.innerHTML=taskLogHtml();
+}
+function taskLogHtml(){
+  if(!taskState.logs.length)return '<div class="muted">暂无记录</div>';
+  return taskState.logs.map(l=>'<div style="padding:4px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join('');
+}
+
+async function refreshTaskState(){
+  try{const s=await api('/task/status');taskState.loggedIn=s.loggedIn;taskState.user=s.user;taskState.task=s.task;taskState.tasks=s.tasks||[];}
+  catch(e){taskLog('状态读取失败：'+e.message,'err');}
+}
+
+function renderTask(){
+  $('content').innerHTML=`
+    <div class="card"><h3>1. 登录任务平台</h3>
+      <div class="row"><div style="flex:1;min-width:180px"><label>账号</label><input id="taskUser" value="${esc(localStorage.getItem(TKEY_TASK_USER)||'')}" placeholder="任务平台账号" autocomplete="off"></div>
+      <div style="flex:1;min-width:180px"><label>密码</label><input id="taskPwd" type="password" placeholder="任务平台密码" autocomplete="off"></div>
+      <div style="align-self:end"><button class="btn" id="taskLoginBtn">登录</button> <button class="btn ghost" id="taskLogoutBtn">退出</button></div></div>
+      <div id="taskLoginInfo" style="margin-top:12px"></div>
+    </div>
+    <div class="card"><h3>2. 领取任务 &amp; 任务列表</h3>
+      <div class="row"><button class="btn" id="taskTakeBtn">领取任务</button><button class="btn ghost" id="taskListBtn">刷新任务列表</button><span class="muted">每次领取都会调用官方任务列表接口，并在下方展示返回的任务</span></div>
+      <div id="taskInfo" style="margin-top:14px"></div>
+      <div style="margin-top:14px"><label>任务列表（官方 GET /api/ve/0660eeaca518）</label><div id="taskListBox"><span class="muted">登录后自动加载；领取后自动刷新</span></div></div>
+    </div>
+    <div class="card"><h3>3. 提交任务列表（手动）</h3>
+      <div class="row"><button class="btn" id="taskRunBtn">提交列表全部任务</button><span class="muted">按上方列表逐项提交，每个任务从第一页开始，收到 task complete 才进入下一个</span></div>
+      <div id="taskProgress" style="margin-top:14px"></div>
+    </div>
+    <div class="card"><h3>4. 自动循环</h3>
+      <div class="row"><div style="width:150px"><label>目标数量</label><input id="autoTarget" type="number" min="0" max="100000" value="0" placeholder="0=不限"></div>
+      <div style="width:160px"><label>任务间隔（秒）</label><input id="autoInterval" type="number" min="0" max="600" value="0"></div>
+      <div style="align-self:end"><button class="btn" id="autoStartBtn">启动自动循环</button> <button class="btn ghost" id="autoStopBtn">停止</button></div>
+      <span class="muted">自动领任务 → 刷新列表 → 逐项提交，目标 0 表示一直循环；收到 task complete 才进入下一个任务</span></div>
+      <div id="autoProgress" style="margin-top:14px"></div>
+    </div>
+    <div class="card"><h3>5. 账户任务统计</h3>
+      <div class="row">
+        <div style="width:210px"><label>起始时间</label><input id="querySt" type="datetime-local" step="1"></div>
+        <div style="width:210px"><label>结束时间</label><input id="queryEt" type="datetime-local" step="1"></div>
+        <div style="align-self:end"><button class="btn" id="taskQueryBtn">查询统计</button></div>
+        <button class="btn ghost" id="queryTodayBtn" style="align-self:end">今天</button>
+        <button class="btn ghost" id="queryMonthBtn" style="align-self:end">本月</button>
+      </div>
+      <div id="queryResult" style="margin-top:14px"><span class="muted">选择时间范围后点击查询，需先登录任务平台</span></div>
+      <div id="queryRequest" class="muted" style="margin-top:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all"></div>
+      <div class="note" style="margin-top:10px">传参与官方 cURL 一致：<code>GET /api/task/query?et=结束时间&amp;st=起始时间</code>（空格用 <code>+</code>，值无引号）。统计口径：总任务数、已完成数、完成率均由任务平台按所选时间范围返回。查询接口有频率限制，请勿连续快速点击。</div>
+    </div>
+    <div class="card"><h3>执行日志</h3><div id="taskLogBox" style="max-height:320px;overflow:auto">${taskLogHtml()}</div></div>
+    <div class="note">账号密码与 tk 仅保存在服务进程内存中，不写入磁盘、不进入调用日志。抓取任务 link 使用「接口设置」里的 Naver 请求头，需先配置有效的会话。</div>`;
+  paintTaskLogin();paintTaskInfo();paintTaskList();
+  $('taskLoginBtn').onclick=async()=>{
+    const user=$('taskUser').value.trim(),pwd=$('taskPwd').value;
+    if(!user||!pwd){toast('请填写账号和密码');return;}
+    const btn=$('taskLoginBtn');btn.disabled=true;btn.textContent='登录中...';
+    try{const r=await api('/task/login',{method:'POST',body:JSON.stringify({user,pwd})});
+      localStorage.setItem(TKEY_TASK_USER,user);
+      taskState.user=user;taskState.loggedIn=true;taskState.task=null;taskState.tasks=[];
+      taskLog('登录成功：'+user+'（ul='+esc(String(r.ul))+'）');paintTaskLogin();paintTaskInfo();paintTaskList();loadTaskList();
+    }catch(e){taskLog('登录失败：'+e.message,'err');toast('登录失败：'+e.message);}
+    finally{btn.disabled=false;btn.textContent='登录';}
+  };
+  $('taskLogoutBtn').onclick=async()=>{try{await api('/task/logout',{method:'POST'});}catch{}
+    taskState.loggedIn=false;taskState.user='';taskState.task=null;taskState.tasks=[];taskLog('已退出任务平台');paintTaskLogin();paintTaskInfo();paintTaskList();};
+  $('taskTakeBtn').onclick=async()=>{
+    const btn=$('taskTakeBtn');btn.disabled=true;btn.textContent='领取中...';
+    try{const r=await api('/task/take',{method:'POST'});
+      taskState.task=r.task;taskState.tasks=r.tasks||[];
+      taskLog('已领取任务：'+esc(r.task.taskId)+' · 页数 '+r.task.pageList.join(',')+' · 任务列表 '+r.total+' 个');
+      if(r.listError)taskLog('任务列表刷新失败：'+esc(r.listError),'err');
+      paintTaskInfo();paintTaskList();
+    }catch(e){taskLog('领任务失败：'+e.message,'err');toast('领任务失败：'+e.message);}
+    finally{btn.disabled=false;btn.textContent='领取任务';}
+  };
+  $('taskListBtn').onclick=async()=>{await loadTaskList();toast('任务列表已刷新');};
+  $('taskRunBtn').onclick=runTaskPages;
+  $('autoStartBtn').onclick=startAuto;
+  $('autoStopBtn').onclick=stopAuto;
+  initQueryRange();
+  $('queryTodayBtn').onclick=()=>setQueryRange('today');
+  $('queryMonthBtn').onclick=()=>setQueryRange('month');
+  $('taskQueryBtn').onclick=runQueryStats;
+  refreshTaskState().then(()=>{paintTaskLogin();paintTaskInfo();paintTaskList();loadTaskList();});
+  ensureAutoPolling();
+}
+
+function paintTaskLogin(){
+  const box=$('taskLoginInfo');if(!box)return;
+  box.innerHTML=taskState.loggedIn
+    ?'<span class="tag ok">已登录</span> <span class="muted">账号：'+esc(taskState.user)+'</span>'
+    :'<span class="tag warn">未登录</span> <span class="muted">登录后才能领取和提交任务</span>';
+}
+function paintTaskInfo(){
+  const box=$('taskInfo');if(!box)return;
+  const t=taskState.task;
+  if(!t){box.innerHTML='<span class="muted">尚未领取任务</span>';return;}
+  const warn=t.remainingSeconds!==null&&t.remainingSeconds<120?'<span class="tag err">即将截止</span>':'<span class="tag ok">时间内</span>';
+  box.innerHTML='<div class="grid"><div class="stat"><div class="k">任务 ID</div><div class="v" style="font-size:14px;word-break:break-all">'+esc(t.taskId)+'</div></div>'
+    +'<div class="stat"><div class="k">待提交页</div><div class="v">'+esc(t.pageList.join(', '))+'</div></div>'
+    +'<div class="stat"><div class="k">截止时间</div><div class="v" style="font-size:15px">'+esc(t.dead||'-')+' '+warn+'</div></div>'
+    +'<div class="stat"><div class="k">剩余</div><div class="v">'+(t.remainingSeconds===null?'-':t.remainingSeconds+'s')+'</div></div></div>'
+    +'<div style="margin-top:10px"><label>任务 link</label><pre style="max-height:120px">'+esc(t.link)+'</pre></div>';
+}
+
+function fmtRemain(t){
+  if(!t||t.deadlineMs===null||t.deadlineMs===undefined)return '-';
+  const s=Math.max(0,Math.floor((t.deadlineMs-Date.now())/1000));
+  if(s<=0)return '<span class="tag err">已过期</span>';
+  return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+}
+async function loadTaskList(){
+  if(!taskState.loggedIn)return;
+  try{const r=await api('/task/list');taskState.tasks=r.tasks||[];paintTaskList();}
+  catch(e){taskLog('任务列表读取失败：'+e.message,'err');}
+}
+function paintTaskList(){
+  const box=$('taskListBox');if(!box)return;
+  const list=taskState.tasks||[];
+  if(!list.length){box.innerHTML='<span class="muted">任务列表为空，点击「领取任务」或「刷新任务列表」</span>';return;}
+  box.innerHTML='<div class="muted" style="margin-bottom:8px">共 '+list.length+' 个任务</div>'
+    +'<table><thead><tr><th>任务 ID</th><th>任务链接</th><th>领取时间</th><th>截止时间</th><th>待提交页</th><th>剩余</th></tr></thead><tbody>'
+    +list.map(t=>'<tr><td class="mono">'+esc(t.taskId)+'</td>'
+      +'<td style="max-width:320px;word-break:break-all"><span title="'+esc(t.link)+'">'+esc(t.link)+'</span></td>'
+      +'<td>'+esc(t.take||'-')+'</td><td>'+esc(t.dead||'-')+'</td>'
+      +'<td>'+esc((t.pageList||[]).join(', '))+'</td><td>'+fmtRemain(t)+'</td></tr>').join('')
+    +'</tbody></table>';
+}
+
+// ===== 账户任务统计查询 =====
+function fmtLocal(d){ // Date -> datetime-local 值 YYYY-MM-DDTHH:mm:ss
+  const p=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+}
+// datetime-local 秒为 00 时，input.value 会省略秒（2026-12-09T00:00），这里统一补成 19 位。
+function normalizeQueryTime(v){
+  let s=String(v??'').trim().replace('T',' ');
+  if(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s))s+=':00';
+  return s;
+}
+function setQueryRange(mode){
+  const now=new Date();
+  let st,et;
+  if(mode==='month'){
+    st=new Date(now.getFullYear(),now.getMonth(),1,0,0,0);
+    et=new Date(now.getFullYear(),now.getMonth()+1,0,23,59,59);
+  }else{
+    st=new Date(now.getFullYear(),now.getMonth(),now.getDate(),0,0,0);
+    et=new Date(now.getFullYear(),now.getMonth(),now.getDate(),23,59,59);
+  }
+  $('querySt').value=fmtLocal(st);
+  $('queryEt').value=fmtLocal(et);
+}
+function initQueryRange(){
+  if(!$('querySt'))return;
+  if(!$('querySt').value||!$('queryEt').value)setQueryRange('today');
+}
+let queryBusy=false;
+async function runQueryStats(){
+  if(queryBusy){toast('查询中，请稍候');return;}
+  if(!taskState.loggedIn){toast('请先登录任务平台');return;}
+  const st=normalizeQueryTime($('querySt').value);
+  const et=normalizeQueryTime($('queryEt').value);
+  if(!st||!et){toast('请选择起始和结束时间');return;}
+  if(st>et){toast('起始时间不能晚于结束时间');return;}
+  // 官方格式：?et=2026-12-09+23:59:59&st=2026-12-09+00:00:00（无引号，et 在前）
+  const qs='et='+et.replace(/ /g,'+')+'&st='+st.replace(/ /g,'+');
+  const reqLine='/task/query?'+qs;
+  $('queryRequest').textContent='请求：GET '+reqLine;
+  queryBusy=true;
+  const btn=$('taskQueryBtn');btn.disabled=true;btn.textContent='查询中...';
+  $('queryResult').innerHTML='<span class="muted">查询中...</span>';
+  try{
+    const r=await api(reqLine);
+    const rateColor=parseFloat(r.rate)>=80?'ok':(parseFloat(r.rate)>=50?'warn':'err');
+    $('queryResult').innerHTML='<div class="grid">'
+      +'<div class="stat"><div class="k">总任务数</div><div class="v">'+esc(String(r.total))+'</div></div>'
+      +'<div class="stat"><div class="k">已完成</div><div class="v">'+esc(String(r.completed))+'</div></div>'
+      +'<div class="stat"><div class="k">完成率</div><div class="v"><span class="tag '+rateColor+'">'+esc(r.rate)+'</span></div></div>'
+      +'<div class="stat"><div class="k">账号</div><div class="v" style="font-size:14px">'+esc(r.user||'-')+'</div></div></div>'
+      +'<div class="muted" style="margin-top:8px">时间范围：'+esc(st)+' ~ '+esc(et)+'</div>';
+    taskLog('查询统计：总 '+r.total+' / 已完成 '+r.completed+' / 完成率 '+r.rate);
+  }catch(e){
+    const hint=e.message==='TASK_QUERY_TOO_FAST'?'（查询太频繁，请稍后再试）':'';
+    $('queryResult').innerHTML='<span class="tag err">查询失败</span> <span class="muted">'+esc(e.message)+hint+'</span>';
+    taskLog('查询失败：'+e.message,'err');
+  }finally{queryBusy=false;btn.disabled=false;btn.textContent='查询统计';}
+}
+
+async function runTaskPages(){
+  if(!taskState.tasks.length){toast('任务列表为空，请先领取或刷新列表');return;}
+  if(taskState.running){toast('正在提交中');return;}
+  taskState.running=true;
+  const btn=$('taskRunBtn');btn.disabled=true;btn.textContent='提交中...';
+  $('taskProgress').innerHTML='<span class="muted">正在按列表逐项提交...</span>';
+  try{
+    const r=await api('/task/submit/all',{method:'POST'});
+    const rows=(r.results||[]).map(x=>{
+      const pages=(x.pages||[]).map(p=>'第 '+p.page+' 页 <span class="tag '+(p.taskComplete?'ok':p.pageComplete?'':'err')+'">'+esc(p.desc||p.result||'OK')+'</span>').join(' · ');
+      return '<div style="padding:8px 0;border-bottom:1px solid var(--line)"><strong>'+esc(x.taskId)+'</strong> '
+        +'<span class="tag '+(x.taskComplete?'ok':'err')+'">'+(x.taskComplete?'task complete':(x.error?'失败':'未完成'))+'</span>'
+        +(x.error?' <span class="muted">'+esc(x.error)+'</span>':'')
+        +(pages?'<div class="muted" style="margin-top:4px">'+pages+'</div>':'')+'</div>';
+    }).join('');
+    $('taskProgress').innerHTML='<div class="muted" style="margin-bottom:8px">列表 '+r.total+' 个，完成 '+r.completed+' 个</div>'+(rows||'<span class="muted">无结果</span>');
+    taskLog('列表提交完成：'+r.completed+' / '+r.total);
+    toast('已处理 '+r.total+' 个任务，完成 '+r.completed+' 个');
+    await loadTaskList();
+  }catch(e){taskLog('提交异常：'+e.message,'err');toast('提交异常：'+e.message);}
+  finally{taskState.running=false;btn.disabled=false;btn.textContent='提交列表全部任务';}
+}
+
+let autoTimer=null,autoWasRunning=false;
+function ensureAutoPolling(){
+  if(autoTimer)clearInterval(autoTimer);
+  autoTimer=setInterval(()=>{
+    if(!$('autoProgress')){clearInterval(autoTimer);autoTimer=null;return;}
+    pollAuto();
+  },1500);
+  pollAuto();
+}
+async function pollAuto(){
+  try{
+    const s=await api('/task/auto/status');
+    paintAuto(s);
+    if(s.running)refreshTaskState().then(()=>paintTaskInfo());
+    if(autoWasRunning&&!s.running)toast('自动循环已结束');
+    autoWasRunning=s.running;
+  }catch{}
+}
+function paintAuto(s){
+  const box=$('autoProgress');if(!box)return;
+  if(!s){box.innerHTML='<span class="muted">未启动</span>';return;}
+  const state=s.running?'<span class="tag ok">运行中</span>':'<span class="tag warn">已停止</span>';
+  const target=s.target>0?s.target:'不限';
+  const logs=s.logs.length?s.logs.slice(0,40).map(l=>'<div style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join(''):'<span class="muted">暂无运行日志</span>';
+  box.innerHTML='<div class="grid">'
+    +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
+    +'<div class="stat"><div class="k">完成 / 目标</div><div class="v">'+s.completed+' / '+target+'</div></div>'
+    +'<div class="stat"><div class="k">失败</div><div class="v">'+s.failed+'</div></div>'
+    +'<div class="stat"><div class="k">当前任务</div><div class="v" style="font-size:13px;word-break:break-all">'+(s.current?esc(s.current.taskId)+' · 页 '+esc(s.current.pages.join(',')):'-')+'</div></div>'
+    +'<div style="margin-top:10px;max-height:200px;overflow:auto">'+logs+'</div>';
+  const takeBtn=$('taskTakeBtn'),runBtn=$('taskRunBtn'),logoutBtn=$('taskLogoutBtn');
+  if(takeBtn)takeBtn.disabled=s.running;
+  if(runBtn)runBtn.disabled=s.running;
+  if(logoutBtn)logoutBtn.disabled=s.running;
+}
+async function startAuto(){
+  if(!taskState.loggedIn){toast('请先登录任务平台');return;}
+  const target=Number($('autoTarget').value)||0;
+  const intervalMs=(Number($('autoInterval').value)||0)*1000;
+  const btn=$('autoStartBtn');btn.disabled=true;btn.textContent='启动中...';
+  try{await api('/task/auto/start',{method:'POST',body:JSON.stringify({target,intervalMs})});
+    autoWasRunning=true;taskLog('自动循环已启动'+(target>0?'，目标 '+target+' 个任务':'，持续循环'));toast('自动循环已启动');pollAuto();
+  }catch(e){taskLog('启动自动循环失败：'+e.message,'err');toast('启动失败：'+e.message);}
+  finally{btn.disabled=false;btn.textContent='启动自动循环';}
+}
+async function stopAuto(){
+  try{const s=await api('/task/auto/stop',{method:'POST'});paintAuto(s);taskLog('已发送停止指令，当前任务结束后退出');}
+  catch(e){taskLog('停止失败：'+e.message,'err');}
+}
+
+function renderDocs(){
+  $('content').innerHTML=`
+    <div class="card"><h3>调用方式</h3>
+      <p>所有 <code>/v1/*</code> 接口使用 <code>Authorization: Bearer &lt;API Key&gt;</code> 鉴权；控制台接口使用管理员 Token。服务默认只监听 127.0.0.1。</p>
+      <pre>POST /v1/search      {"query":"关键词","page":1,"refresh":false}
+GET  /v1/search/:searchId?page=1
+GET  /v1/me
+GET  /health</pre>
+    </div>
+    <div class="card"><h3>curl 示例</h3><pre>curl -s http://127.0.0.1:18080/v1/search \\
+  -H "Authorization: Bearer nk_xxxx_xxxx" \\
+  -H "Content-Type: application/json" \\
+  -d '{"query":"无线耳机"}'</pre></div>
+    <div class="card"><h3>返回示例</h3><pre>{
+  "searchId": "uuid",
+  "query": "无线耳机",
+  "page": 1,
+  "pageSize": 50,
+  "products": [{ "id": "...", "productName": "...", "price": "..." }],
+  "hasMore": true,
+  "cached": false,
+  "source": "live"
+}</pre></div>
+    <div class="card"><h3>状态码</h3><table><thead><tr><th>码</th><th>含义</th></tr></thead><tbody>
+      <tr><td>401</td><td>缺少或无效的 API Key</td></tr><tr><td>403</td><td>Key 已吊销</td></tr>
+      <tr><td>409</td><td>未配置 Naver 会话 / 会话被源站拒绝</td></tr>
+      <tr><td>429</td><td>触发每分钟限流</td></tr><tr><td>502</td><td>源站请求失败</td></tr>
+    </tbody></table></div>`;
+}
+
+if(token){$('login').classList.add('hidden');$('app').classList.remove('hidden');render();}
+</script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+{
+  "name": "naver-api-standalone",
+  "version": "7.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "dev": "node --watch src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "fastify": "5.12.8",
+    "undici": "8.14.1"
+  },
+  "optionalDependencies": {
+    "cycletls": "2.0.5"
+  }
+}

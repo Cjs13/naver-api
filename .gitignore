@@ -1,0 +1,10 @@
+node_modules/
+data/
+.windows/
+**/private-*
+**/.runtime/
+**/.env
+**/dist/
+**/ui-dist/
+
+._*
