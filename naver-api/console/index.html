@@ -85,8 +85,14 @@ const TKEY='naver_api_admin_token';
 // 服务端在本页注入了当前实例的管理员 Token，打开即自动登录，无需手动粘贴。
 // 若用户主动登出，则本次会话不再自动填入（关闭标签页后恢复），便于切换/排查。
 const AUTO_TOKEN='__AUTOTOKEN__';
-if(AUTO_TOKEN && AUTO_TOKEN!=='__AUTOTOKEN__' && sessionStorage.getItem('naver_api_manual_logout')!=='1'){
+// 手动登出只屏蔽「被登出的那个 Token」，不再用全局标记挡住后续新实例：
+// 只要注入的 Token 与用户主动登出的 Token 不同（例如换实例/重启后新 Token），仍然自动登录。
+// 注意：服务端用 replaceAll 把 __AUTOTOKEN__ 换成真 Token，因此这里不能再拿占位符字面量做比较
+// （否则占位符也被替换成真 Token，条件恒为 false）。改用长度判断：注入后的 Token 是 43 位 base64url。
+const LOGOUT_KEY='naver_api_logged_out_token';
+if(AUTO_TOKEN && AUTO_TOKEN.length>20 && sessionStorage.getItem(LOGOUT_KEY)!==AUTO_TOKEN){
   localStorage.setItem(TKEY,AUTO_TOKEN);
+  sessionStorage.removeItem('naver_api_manual_logout');
 }
 let token=localStorage.getItem(TKEY)||'';
 let current='overview';
@@ -110,7 +116,7 @@ $('loginBtn').onclick=async()=>{
   catch(e){$('loginErr').textContent='Token 无效：'+e.message;}
 };
 $('tokenInput').addEventListener('keydown',e=>{if(e.key==='Enter')$('loginBtn').click();});
-$('logoutBtn').onclick=()=>{localStorage.removeItem(TKEY);sessionStorage.setItem('naver_api_manual_logout','1');token='';$('app').classList.add('hidden');$('login').classList.remove('hidden');};
+$('logoutBtn').onclick=()=>{const cur=localStorage.getItem(TKEY)||'';localStorage.removeItem(TKEY);if(cur)sessionStorage.setItem(LOGOUT_KEY,cur);token='';$('app').classList.add('hidden');$('login').classList.remove('hidden');};
 document.querySelectorAll('.sidebar button[data-tab]').forEach(b=>b.onclick=()=>{
   current=b.dataset.tab;
   document.querySelectorAll('.sidebar button[data-tab]').forEach(x=>x.classList.toggle('active',x===b));
