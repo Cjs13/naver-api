@@ -1,5 +1,4 @@
 node_modules/
-data/
 dist/
 .env
 .env.*
@@ -12,3 +11,4 @@ ui-dist/
 
 deploy/*.env
 deploy/*.receipt.json
+data/

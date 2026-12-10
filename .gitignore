@@ -1,5 +1,4 @@
 node_modules/
-data/
 .windows/
 **/private-*
 **/.runtime/
@@ -8,3 +7,4 @@ data/
 **/ui-dist/
 
 ._*
+data/

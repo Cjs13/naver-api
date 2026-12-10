@@ -272,9 +272,12 @@ app.post('/api/task/auto/start', {
 }, async (req) => autoStart(req.body));
 app.post('/api/task/auto/stop', async () => autoStop());
 
+// 把当前实例的管理员 Token 注入控制台，实现本机打开即自动登录（服务仅监听 127.0.0.1，
+// Token 不对外暴露；用户仍可在控制台退出登录并手动输入）。
 const consoleHtml = readFileSync(fileURLToPath(new URL('../console/index.html', import.meta.url)), 'utf8')
   .replaceAll('__INSTANCE__', instanceName)
-  .replaceAll('__DATA_DIR__', dataRelativeDir);
+  .replaceAll('__DATA_DIR__', dataRelativeDir)
+  .replaceAll('__AUTOTOKEN__', adminToken());
 for (const path of ['/', '/console', '/console/']) {
   app.get(path, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store')
