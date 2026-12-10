@@ -73,6 +73,7 @@ pre{background:#111827;color:#e5e7eb;padding:16px;border-radius:10px;overflow:au
     <button data-tab="settings">接口设置</button>
     <button data-tab="task">任务平台</button>
     <button data-tab="batch">批量查询</button>
+    <button data-tab="system">系统设置</button>
     <button data-tab="docs">接口文档</button>
     <div class="foot">本地运行 · 127.0.0.1</div>
   </aside>
@@ -124,11 +125,11 @@ document.querySelectorAll('.sidebar button[data-tab]').forEach(b=>b.onclick=()=>
   render();
 });
 
-const titles={overview:['概览','服务状态与快捷入口'],debug:['快速调试','直接调用搜索接口并查看返回'],keys:['API Key 管理','创建、复制与吊销调用凭据'],logs:['调用日志','最近 200 条请求记录'],settings:['接口设置','会话、缓存与限流'],task:['任务平台','登录 → 领任务 → 逐页提交'],batch:['批量查询','导入 xlsx 账号 → 逐账号登录查询已完成数 → 导出 xlsx'],docs:['接口文档','端点、参数与调用示例']};
+const titles={overview:['概览','服务状态与快捷入口'],debug:['快速调试','直接调用搜索接口并查看返回'],keys:['API Key 管理','创建、复制与吊销调用凭据'],logs:['调用日志','最近 200 条请求记录'],settings:['接口设置','会话、缓存与限流'],task:['任务平台','登录 → 领任务 → 逐页提交'],batch:['批量查询','导入 xlsx 账号 → 逐账号登录查询已完成数 → 导出 xlsx'],system:['系统设置','定时任务：每日自动启停「自动循环」'],docs:['接口文档','端点、参数与调用示例']};
 
 function render(){
   const [t,s]=titles[current];$('pageTitle').textContent=t;$('pageSub').textContent=s;
-  ({overview:renderOverview,debug:renderDebug,keys:renderKeys,logs:renderLogs,settings:renderSettings,task:renderTask,batch:renderBatch,docs:renderDocs})[current]();
+  ({overview:renderOverview,debug:renderDebug,keys:renderKeys,logs:renderLogs,settings:renderSettings,task:renderTask,batch:renderBatch,system:renderSystem,docs:renderDocs})[current]();
 }
 
 async function renderOverview(){
@@ -710,6 +711,57 @@ async function batchExport(){
     setTimeout(()=>URL.revokeObjectURL(url),1000);
     toast('已导出 xlsx');
   }catch(e){toast('导出失败：'+e.message);}
+}
+
+// ===== 系统设置（定时任务：每日自动启停任务平台的自动循环）=====
+let systemTimer=null;
+async function renderSystem(){
+  $('content').innerHTML='<div class="card"><h3>系统设置 · 定时任务</h3><div id="sysForm"><div class="muted">加载中...</div></div></div>';
+  try{
+    const d=await api('/scheduler');
+    const c=d.config||{};
+    $('sysForm').innerHTML=`
+      <label style="margin-bottom:14px"><input type="checkbox" id="sysEnabled" ${c.enabled?'checked':''} style="width:auto;margin-right:8px">启用定时任务（开启后由服务进程自动执行，控制台页面关闭也照常生效）</label>
+      <div class="row">
+        <div style="width:170px"><label>启动时间（每天）</label><input id="sysStart" type="time" value="${esc(c.startTime||'09:00')}"></div>
+        <div style="width:170px"><label>停止时间（每天）</label><input id="sysStop" type="time" value="${esc(c.stopTime||'18:00')}"></div>
+        <div style="width:170px"><label>目标数量（0=无限）</label><input id="sysTarget" type="number" min="0" max="100000" value="${c.target??0}"></div>
+        <div style="width:170px"><label>任务间隔（毫秒）</label><input id="sysInterval" type="number" min="0" max="600000" step="500" value="${c.intervalMs??0}"></div>
+      </div>
+      <div class="note" style="margin-top:12px">到达「启动时间」时自动调用任务平台的「启动自动循环」（使用上面的目标数量/间隔）；到达「停止时间」时自动发出停止指令（当前任务完成后退出）。停止时间早于启动时间视为跨午夜。到点若任务平台未登录，会记录一条跳过日志，需先在「任务平台」页登录。</div>
+      <div class="row" style="margin-top:14px"><button class="btn" id="sysSaveBtn">保存设置</button><button class="btn ghost" id="sysRefreshBtn">刷新状态</button><span class="muted" id="sysSaveHint"></span></div>
+      <div id="sysStatus" style="margin-top:18px"></div>
+      <div id="sysLogs" style="margin-top:18px"></div>`;
+    $('sysSaveBtn').onclick=async()=>{
+      const start=$('sysStart').value,stop=$('sysStop').value;
+      if(!start||!stop){toast('请选择启动和停止时间');return;}
+      if(start===stop){toast('启动时间和停止时间不能相同');return;}
+      const target=Number($('sysTarget').value),intervalMs=Number($('sysInterval').value);
+      try{
+        await api('/scheduler',{method:'PUT',body:JSON.stringify({enabled:$('sysEnabled').checked,startTime:start,stopTime:stop,target,intervalMs})});
+        $('sysSaveHint').innerHTML='<span class="tag ok">已保存</span>';toast('定时任务设置已保存');
+        await refreshSystemStatus();
+      }catch(e){$('sysSaveHint').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';toast('保存失败：'+e.message);}
+    };
+    $('sysRefreshBtn').onclick=async()=>{await refreshSystemStatus();toast('已刷新');};
+    await refreshSystemStatus();
+  }catch(e){$('sysForm').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
+}
+
+async function refreshSystemStatus(){
+  try{
+    const d=await api('/scheduler');const s=d.status||{};
+    const enabled=!!s.enabled;
+    const tag=enabled?'<span class="tag ok">已启用</span>':'<span class="tag">未启用</span>';
+    const nowTag=`<span class="muted">当前时间 ${esc(s.now||'-')}</span>`;
+    const inWin=s.inWindow?'<span class="tag ok">运行窗口内</span>':'<span class="tag">窗口外</span>';
+    const runTag=s.running?'<span class="tag ok">自动循环进行中</span>':'<span class="tag">自动循环未运行</span>';
+    const fired=`<span class="muted">今日已触发：启动 ${s.firedToday?.start?'是':'否'} / 停止 ${s.firedToday?.stop?'是':'否'}</span>`;
+    const last=s.lastAction?`<div class="muted" style="margin-top:8px">上次动作：${esc(s.lastAction.type)} · ${esc(s.lastAction.at)} · ${esc(s.lastAction.detail||'')}</div>`:'';
+    $('sysStatus').innerHTML=`<div class="card" style="background:var(--card)"><h3>运行状态</h3><div class="row" style="gap:10px;flex-wrap:wrap">${tag}${inWin}${runTag}${nowTag}${fired}</div>${last}</div>`;
+    const logs=(s.logs||[]).slice(0,40).map(l=>`<tr><td class="mono" style="white-space:nowrap">${esc(l.time)}</td><td class="${l.type==='err'?'tag err':(l.type==='ok'?'tag ok':'')}" style="display:table-cell">${esc(l.msg)}</td></tr>`).join('');
+    $('sysLogs').innerHTML=`<div class="card" style="background:var(--card)"><h3>调度日志</h3>${logs?'<table><thead><tr><th style="width:90px">时间</th><th>内容</th></tr></thead><tbody>'+logs+'</tbody></table>':'<span class="muted">暂无调度日志</span>'}</div>`;
+  }catch(e){$('sysStatus').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
 }
 
 function renderDocs(){

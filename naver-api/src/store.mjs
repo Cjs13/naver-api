@@ -34,6 +34,13 @@ function defaults() {
       rateLimit: 60,
       maxPages: 20,
       demo: false,
+      scheduler: {
+        enabled: false,
+        startTime: '09:00',
+        stopTime: '18:00',
+        target: 0,
+        intervalMs: 0,
+      },
     },
     searches: {},
     logs: [],

@@ -14,6 +14,9 @@ import {
   taskQueryStats, autoStatus, autoStart, autoStop, batchAccountQuery,
 } from './task-platform.mjs';
 import {parseAccountsXlsx, buildResultXlsx} from './account-xlsx.mjs';
+import {
+  getSchedulerConfig, setSchedulerConfig, schedulerStatus, startScheduler, stopScheduler,
+} from './scheduler.mjs';
 
 const port = Number(process.env.PORT || 18080);
 const host = process.env.HOST || '127.0.0.1';
@@ -273,6 +276,26 @@ app.post('/api/task/auto/start', {
 }, async (req) => autoStart(req.body));
 app.post('/api/task/auto/stop', async () => autoStop());
 
+// ===== 定时任务调度（每日在设定时间点自动启动/停止自动循环）=====
+app.get('/api/scheduler', async () => ({config: getSchedulerConfig(), status: schedulerStatus()}));
+app.put('/api/scheduler', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        enabled: {type: 'boolean'},
+        startTime: {type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$'},
+        stopTime: {type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$'},
+        target: {type: 'integer', minimum: 0, maximum: 100000},
+        intervalMs: {type: 'integer', minimum: 0, maximum: 600000},
+      },
+    },
+  },
+}, async (req) => {
+  try { return {ok: true, config: setSchedulerConfig(req.body)}; }
+  catch (e) { throw new PublicError(400, e?.message || 'SCHED_INVALID'); }
+});
+
 // ===== 批量账号统计（导入 xlsx → 逐账号登录查询 → 导出 xlsx）=====
 // 上传解析：前端把 xlsx 读成 base64 传来，后端解析出账号/密码列表（不落盘、不进日志）。
 app.post('/api/batch/parse', {
@@ -357,10 +380,11 @@ app.get('/openapi.json', async () => ({
   components: {securitySchemes: {bearerAuth: {type: 'http', scheme: 'bearer'}}},
 }));
 
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void app.close(); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { stopScheduler(); void app.close(); });
 
 const token = adminToken();
 await app.listen({host, port});
+startScheduler();
 console.log(`[naver-api-${instanceName}] 控制台  http://${host}:${port}/`);
 console.log(`[naver-api-${instanceName}] 健康检查 http://${host}:${port}/health`);
 console.log(`[naver-api-${instanceName}] 管理员 Token: ${token}`);
