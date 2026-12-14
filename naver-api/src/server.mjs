@@ -5,6 +5,7 @@ import {
   getState, save, adminToken, wasTokenGenerated, verifyAdminToken,
   createKey, findKeyByToken, revokeKey, addLog, publicKeyView,
   instanceName, dataRelativeDir,
+  getSharedHeaders, hasSharedHeaders, setSharedHeaders, clearSharedHeaders,
 } from './store.mjs';
 import {PublicError} from './security.mjs';
 import {runSearch} from './search.mjs';
@@ -144,7 +145,8 @@ app.get('/api/overview', async () => {
     totalCalls: state.logs.length,
     searches: Object.keys(state.searches).length,
     demo: Boolean(state.settings.demo),
-    sessionReady: Boolean(state.settings.sessionHeaders?.cookie),
+    sessionReady: Boolean(getSharedHeaders()?.cookie || state.settings.sessionHeaders?.cookie),
+    sharedHeaders: hasSharedHeaders(),
     transport: transportInfo(),
     port,
     instance: instanceName,
@@ -188,6 +190,27 @@ app.put('/api/settings', {
 }, async (req) => {
   getState().settings = {...getState().settings, ...req.body};
   save();
+  return {ok: true};
+});
+
+// ===== 全局共享请求头（跨实例统一，一次导入所有实例生效）=====
+app.get('/api/shared-headers', async () => {
+  const headers = getSharedHeaders();
+  return {enabled: headers !== null, headers: headers || {}, fallback: getState().settings.sessionHeaders || {}};
+});
+app.put('/api/shared-headers', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['headers'],
+      properties: {headers: {type: 'object', additionalProperties: {type: 'string'}}},
+    },
+  },
+}, async (req) => {
+  const saved = setSharedHeaders(req.body.headers);
+  return {ok: true, headers: saved};
+});
+app.delete('/api/shared-headers', async () => {
+  clearSharedHeaders();
   return {ok: true};
 });
 

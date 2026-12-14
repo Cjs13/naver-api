@@ -3,7 +3,7 @@ import {normalizeQuery, PAGE_SIZE, parsePageNumber} from './contracts.mjs';
 import {mapProduct} from './product.mjs';
 import {SourceError, createNaverAdapter, transportInfo} from './naver.mjs';
 import {PublicError} from './security.mjs';
-import {getState, save} from './store.mjs';
+import {getState, save, getSharedHeaders} from './store.mjs';
 
 function findFreshSearch(query) {
   const state = getState();
@@ -116,7 +116,8 @@ export async function runSearch(rawQuery, rawPage, {refresh = false} = {}) {
     return pageView(search, page, search.pages[page], false);
   }
 
-  const headers = state.settings.sessionHeaders ?? {};
+  // 全局共享请求头优先（一次导入、所有实例统一）；没有共享时才回退到实例自己的配置。
+  const headers = getSharedHeaders() || state.settings.sessionHeaders || {};
   if (!headers.cookie || !headers['user-agent'] || !headers['x-nstore-pagesession-id']) {
     delete state.searches[search.id];
     save();

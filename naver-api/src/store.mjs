@@ -1,4 +1,4 @@
-import {mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, chmodSync, copyFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, chmodSync, copyFileSync, unlinkSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
@@ -21,6 +21,9 @@ export const dataDir = join(dataRoot, instanceName);
 export const dataRelativeDir = `naver-api/data/${instanceName}`;
 const storeFile = join(dataDir, 'store.json');
 const tokenFile = join(dataDir, 'admin-token.txt');
+
+// 全局共享请求头：放在所有实例共同的上级 dataRoot，跨实例统一；与实例名无关。
+const sharedFile = join(dataRoot, '_shared-session-headers.json');
 
 function defaults() {
   return {
@@ -130,3 +133,40 @@ export function publicKeyView(key) {
     createdAt: key.createdAt, revokedAt: key.revokedAt, lastUsedAt: key.lastUsedAt,
   };
 }
+
+// ===== 全局共享请求头（跨实例统一）=====
+// 单个文件放在 dataRoot，所有实例共用。读取即时生效（抓取时每次从磁盘读），
+// 因此任意实例导入后，其它实例无需重启即可用上新请求头。
+export function getSharedHeaders() {
+  try {
+    const obj = JSON.parse(readFileSync(sharedFile, 'utf8'));
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
+  } catch {
+    return null;
+  }
+}
+
+export function hasSharedHeaders() {
+  return getSharedHeaders() !== null;
+}
+
+export function setSharedHeaders(headers) {
+  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) {
+    throw new Error('INVALID_HEADERS');
+  }
+  const clean = {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (typeof v === 'string') clean[k.toLowerCase()] = v;
+  }
+  const tmp = sharedFile + '.tmp';
+  writeFileSync(tmp, JSON.stringify(clean, null, 2), 'utf8');
+  renameSync(tmp, sharedFile);
+  try { chmodSync(sharedFile, 0o600); } catch {}
+  return clean;
+}
+
+export function clearSharedHeaders() {
+  try { unlinkSync(sharedFile); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+}
+
+export const sharedHeadersPath = sharedFile;

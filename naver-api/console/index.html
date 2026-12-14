@@ -228,6 +228,23 @@ function tokenizeCurlArgs(text){
 }
 
 function parseHeadersFromCurl(text){
+  const trimmed=(text||'').trim();
+  // 纯 JSON 对象（本地保存的 headers.json / 直接粘贴 JSON）优先按 JSON 解析。
+  if(trimmed.startsWith('{')){
+    try{
+      const obj=JSON.parse(trimmed);
+      if(obj&&typeof obj==='object'&&!Array.isArray(obj)){
+        const raw={};
+        for(const [k,v] of Object.entries(obj)) raw[String(k).toLowerCase()]=String(v);
+        const alias={'x-shp-page-code':'x-nstore-page-code','x-shp-pagesession-id':'x-nstore-pagesession-id'};
+        for(const [a,b] of Object.entries(alias)) if(raw[a]&&!raw[b]) raw[b]=raw[a];
+        const headers={};
+        for(const [k,v] of Object.entries(raw)) if(HEADER_ALLOW.test(k)) headers[k]=v;
+        const missing=REQUIRED_HEADERS.filter(k=>!headers[k]);
+        return {headers,missing,count:Object.keys(headers).length};
+      }
+    }catch{}
+  }
   const flat=text.replace(/\\[ \t]*\r?\n[ \t]*/g,' ').replace(/\^\s*\r?\n\s*/g,' ').replace(/`\s*\r?\n\s*/g,' ').replace(/\r?\n/g,' ').trim();
   const tokens=tokenizeCurlArgs(flat);
   const raw={};let foundFlag=false;
@@ -259,19 +276,76 @@ function parseHeadersFromCurl(text){
 async function renderSettings(){
   $('content').innerHTML='<div class="card"><h3>接口设置</h3><div id="settingForm"><div class="muted">加载中...</div></div></div>';
   try{
-    const s=await api('/settings');
+    const [s,sh]=await Promise.all([api('/settings'),api('/shared-headers')]);
+    const sharedState=sh.enabled
+      ? `<span class="tag ok">已启用共享 · 所有实例统一</span>`
+      : `<span class="tag">未启用 · 各实例使用自己的请求头</span>`;
     $('settingForm').innerHTML=`
+      <div style="border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:18px">
+        <h3 style="margin-top:0">全局共享请求头（多开统一）<span id="sharedStateWrap" style="margin-left:10px">${sharedState}</span></h3>
+        <div class="note" style="margin-bottom:10px">从本地文件一键导入，<b>所有实例（含以后新建的）立即统一生效</b>，不用逐个填写。支持 cURL 命令、JSON 对象、多行 Key: Value 三种格式的文件（.txt/.json/.curl 均可）。共享启用时优先于下方「本实例请求头」。</div>
+        <div class="row">
+          <div style="flex:1;min-width:240px"><label>选择本地文件（选中即解析并应用）</label><input id="sharedFile" type="file" accept=".txt,.json,.curl,.log,text/plain,application/json"></div>
+        </div>
+        <label style="margin-top:12px">共享请求头内容（JSON，可直接编辑后点「应用到所有实例」）</label>
+        <textarea id="sharedHeadersText" rows="7" placeholder='{"cookie":"...","user-agent":"...","x-nstore-pagesession-id":"..."}'>${esc(JSON.stringify(sh.enabled?sh.headers:{},null,2))}</textarea>
+        <div id="sharedParseHint" class="muted" style="margin-top:6px">${sh.enabled?`当前共享 ${Object.keys(sh.headers).length} 个字段`:'尚未配置共享请求头'}</div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="sharedApplyBtn">应用到所有实例</button>
+          <button class="btn ghost" id="sharedClearBtn" ${sh.enabled?'':'disabled'}>清除共享（恢复各实例独立）</button>
+        </div>
+        <div class="muted" style="margin-top:8px">回退请求头（共享未启用时使用）：${Object.keys(sh.fallback||{}).length} 个字段${Object.keys(sh.fallback||{}).length?'（'+esc(Object.keys(sh.fallback).join(', '))+'）':''}</div>
+      </div>
+
       <label>从浏览器快速粘贴（DevTools → 右键请求 → Copy as cURL）</label>
       <textarea id="curlInput" rows="3" placeholder="curl 'https://search.shopping.naver.com/ns/v1/search/paged-composite-cards' -H 'cookie: ...' -H 'user-agent: ...' -H 'x-nstore-pagesession-id: ...'"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn ghost" id="parseBtn">解析并填入</button><span class="muted" id="parseHint">也支持直接粘贴多行 Key: Value 请求头；自动过滤无效字段并转成小写键名</span></div>
-      <label style="margin-top:14px">Naver 搜索页请求头（JSON 对象，至少包含 Cookie / User-Agent / X-NStore-PageSession-Id）</label>
+      <label style="margin-top:14px">本实例请求头（仅「未启用共享」时生效；JSON 对象，至少含 Cookie / User-Agent / X-NStore-PageSession-Id）</label>
       <textarea id="headers" rows="8" placeholder='{"cookie":"...","user-agent":"...","x-nstore-pagesession-id":"..."}'>${esc(JSON.stringify(s.settings.sessionHeaders||{},null,2))}</textarea>
       <div class="row" style="margin-top:12px"><div style="width:220px"><label>代理（可选）</label><input id="proxy" value="${esc(s.settings.proxy||'')}" placeholder="http://127.0.0.1:7890"></div>
       <div style="width:130px"><label>缓存分钟</label><input id="cacheMinutes" type="number" min="0" max="10080" value="${s.settings.cacheMinutes}"></div>
       <div style="width:130px"><label>每分钟限流</label><input id="rateLimit" type="number" min="1" max="10000" value="${s.settings.rateLimit}"></div>
       <div style="width:130px"><label>最大页数</label><input id="maxPages" type="number" min="1" max="100" value="${s.settings.maxPages}"></div></div>
       <label style="margin-top:16px"><input type="checkbox" id="demo" ${s.settings.demo?'checked':''} style="width:auto;margin-right:8px">演示数据模式（未配置会话时也能立即调试接口，返回明确标记为 demo 的示例数据）</label>
-      <div class="row" style="margin-top:16px"><button class="btn" id="saveBtn">保存设置</button></div>`;
+      <div class="row" style="margin-top:16px"><button class="btn" id="saveBtn">保存本实例设置</button></div>`;
+
+    const setSharedState=(enabled,count)=>{
+      $('sharedStateWrap').innerHTML=enabled
+        ? `<span class="tag ok">已启用共享 · 所有实例统一</span>`
+        : `<span class="tag">未启用 · 各实例使用自己的请求头</span>`;
+      $('sharedClearBtn').disabled=!enabled;
+      $('sharedParseHint').textContent=enabled?`当前共享 ${count} 个字段`:'尚未配置共享请求头';
+    };
+    const applyShared=async()=>{
+      let headers;
+      try{headers=JSON.parse($('sharedHeadersText').value||'{}');}catch{toast('共享请求头不是合法 JSON');return;}
+      if(!headers||typeof headers!=='object'||Array.isArray(headers)){toast('共享请求头必须是 JSON 对象');return;}
+      try{
+        const r=await api('/shared-headers',{method:'PUT',body:JSON.stringify({headers})});
+        const cnt=Object.keys(r.headers||headers).length;
+        setSharedState(true,cnt);
+        toast(cnt?`已应用到所有实例（${cnt} 个字段）`:'已保存空共享头');
+      }catch(e){toast(e.message);}
+    };
+    $('sharedApplyBtn').onclick=applyShared;
+    $('sharedClearBtn').onclick=async()=>{
+      try{await api('/shared-headers',{method:'DELETE'});setSharedState(false,0);toast('已清除共享，各实例恢复使用自己的请求头');}
+      catch(e){toast(e.message);}
+    };
+    $('sharedFile').onchange=async()=>{
+      const f=$('sharedFile').files[0];
+      if(!f)return;
+      try{
+        const text=await f.text();
+        const r=parseHeadersFromCurl(text);
+        if(!r.count){toast('未从文件识别到请求头，请检查内容');return;}
+        $('sharedHeadersText').value=JSON.stringify(r.headers,null,2);
+        await applyShared();
+        $('sharedParseHint').textContent=r.missing.length
+          ? `已导入 ${r.count} 个字段，缺少：${r.missing.join(', ')}`
+          : `已导入并应用 ${r.count} 个字段，三个必需字段齐全`;
+      }catch(e){toast('读取文件失败：'+e.message);}
+    };
     $('parseBtn').onclick=()=>{
       const text=$('curlInput').value.trim();
       if(!text){toast('请先粘贴 cURL 内容');return;}
