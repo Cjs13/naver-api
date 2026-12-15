@@ -19,6 +19,8 @@ V11.5 补充：① 总控台实例列表加升降排序（`fSort` + `naturalCmp`
 V11.6 补充：实例控制台「任务平台」新增**狂抢任务**（`rushStartBtn`）。后端 `naver-api/src/task-platform.mjs` 增加 `rushStart/rushStop/rushStatus` 与两个并行循环：`rushTakeLoop()` 持续抢任务，`rushSubmitLoop()` 用 worker 池（最多 `maxPending`，默认 5）**并发提交**多个任务；`rushPendingCount()` 统计在途任务，达到上限时领取循环等待提交释放名额。为支持并发，`pageLink/taskLinkParams/taskFetchPage/taskSubmitPage/taskSubmitAll` 改为显式传 `task`，不再临时改写全局 `session.task`。端点 `/api/task/rush/status|start|stop`（start 可传 `target/intervalMs/maxPending`）；控制台 `paintRush()` 展示在途/上限、并发提交中、已领取/完成/失败与日志，轮询同时拉两个 status，「停止」按钮同时停自动循环与狂抢。狂抢与自动循环互斥。
 V11.7 补充：狂抢任务提交侧改为 **FIFO 优先队列**（`rushQueue` + `rushDispatch()`），保证先领取的任务先提交；新增 `submitConcurrency`（默认 5，1~20）与 `pageParallel`（默认 true，同一任务多页 `Promise.allSettled` 并发提交）以**增强提交并发与速度**；`rushNotify()/rushWaitEvent()` 事件驱动取代 100/120ms 轮询，`rushActive` worker 池完成即补位，`rushPendingCount()` 改为 O(1) 队列长度。状态新增 `submitConcurrency/pageParallel/queue`，控制台加「提交并发」输入与「多页并发加速」勾选，面板显示 FIFO 队列；`rush/start` 端点接受两个新参数。
 
+V11.8 补充：狂抢任务新增**领取任务线程控制** `takeConcurrency`（默认 1，1~20，0=默认），领取侧 `rushTakeLoop()` 改为按 `takeConcurrency` 启动 N 个 `rushTakeWorker()` 并发抢任务，与提交侧的 worker 池相互独立，可分别调领取速度和提交速度；新增 `rushTakeReserved` **在途名额预约**（发请求前占位、返回后转实际入队），`rushPendingCount()` = 预约 + 队列 + 提交中，保证多线程同时抢也不突破 `maxPending=5` 上限；`rushStatus()` 新增 `takeConcurrency/taking`，控制台加「领取线程（狂抢）」输入与面板「领取线程 / 正在领取」，`rush/start` schema 接受 `takeConcurrency`，越界返回 `TASK_RUSH_INVALID_TAKE_CONCURRENCY`。默认单线程领取与旧版行为一致。
+
 ---
 
 ## 快速开始

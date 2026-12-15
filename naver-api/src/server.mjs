@@ -369,6 +369,7 @@ app.post('/api/task/rush/start', {
         target: {type: 'integer', minimum: 0, maximum: 100000, default: 0},
         intervalMs: {type: 'integer', minimum: 0, maximum: 600000, default: 0},
         maxPending: {type: 'integer', minimum: 1, maximum: 20, default: 5},
+        takeConcurrency: {type: 'integer', minimum: 0, maximum: 20, default: 0},
         submitConcurrency: {type: 'integer', minimum: 0, maximum: 20, default: 0},
         pageParallel: {type: 'boolean', default: true},
       },

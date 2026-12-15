@@ -21,7 +21,7 @@ const logoFile = join(here, 'gui', 'logo.b64');
 const stateDir = join(root, '.windows');
 const tokenFile = join(stateDir, 'gui-token.txt');
 const logFile = join(stateDir, 'gui-server.log');
-const VERSION = 'V11.7 内置浏览器版';
+const VERSION = 'V11.8 内置浏览器版';
 
 export const DEFAULT_GUI_PORT = 18090;
 

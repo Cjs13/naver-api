@@ -19,6 +19,9 @@ getState().settings = {
 const task = await import(pathToFileURL(join(import.meta.dirname, '../src/task-platform.mjs')).href);
 
 let takeCount = 0;
+let takeDelayMs = 0;
+let activeTakes = 0;
+let maxConcurrentTakes = 0;
 let submitDelayMs = 80;
 let activeSubmits = 0;
 let maxConcurrentSubmits = 0;
@@ -28,6 +31,13 @@ const mock = Fastify({logger: false});
 mock.post('/api/ve/7a3d1f597baf', async () => ({res: {code: '200', desc: null}, output: {tk: 'tk-test', ul: 2}}));
 mock.get('/api/ve/0660eeaca518', async () => ({res: {code: '200', desc: null}, output: []}));
 mock.get('/api/ve/362b39b733dd', async () => {
+  activeTakes++;
+  maxConcurrentTakes = Math.max(maxConcurrentTakes, activeTakes);
+  try {
+    if (takeDelayMs > 0) await new Promise((r) => setTimeout(r, takeDelayMs));
+  } finally {
+    activeTakes--;
+  }
   const id = 'RUSH' + (++takeCount);
   return {res: {code: '200', desc: null}, output: {
     task: {id, link: `http://127.0.0.1:${port}/naver?query=q${takeCount}&pagingIndex=1`, pageList: [1, 2]},
@@ -225,6 +235,58 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 5-t
         if (p1 && p2 && p1.start < p2.end && p2.start < p1.end) overlapping++;
       }
       assert.equal(overlapping, 0, 'serial mode submits pages one after another');
+    });
+
+    await t.test('V11.8 takeConcurrency runs N parallel taking threads without breaking the in-flight cap', async () => {
+      await task.taskLogin('tester', 'right');
+      takeCount = 0;
+      takeDelayMs = 60;
+      submitDelayMs = 20;
+      activeTakes = 0;
+      maxConcurrentTakes = 0;
+      const samples = {maxPending: 0, maxTaking: 0};
+      const sampler = setInterval(() => {
+        const s = task.rushStatus();
+        samples.maxPending = Math.max(samples.maxPending, s.pending);
+        samples.maxTaking = Math.max(samples.maxTaking, s.taking);
+      }, 10);
+      try {
+        const s0 = await task.rushStart({target: 0, intervalMs: 0, maxPending: 5, takeConcurrency: 3, submitConcurrency: 5});
+        assert.equal(s0.takeConcurrency, 3, 'status exposes configured taking threads');
+        assert.ok(s0.taking >= 0 && s0.taking <= 3, 'status exposes reserved taking requests within thread count');
+        await waitFor(() => task.rushStatus().completed >= 3, 10000);
+        assert.ok(maxConcurrentTakes > 1, 'real take requests must overlap, max=' + maxConcurrentTakes);
+        assert.ok(maxConcurrentTakes <= 3, 'taking threads must not exceed takeConcurrency');
+        assert.ok(samples.maxTaking > 0, 'status reports in-flight taking requests');
+        assert.ok(samples.maxPending <= 5, 'in-flight cap is never broken by parallel taking, got ' + samples.maxPending);
+        assert.ok(task.rushStatus().pending <= 5);
+      } finally {
+        task.rushStop();
+        await waitFor(() => !task.rushStatus().running);
+        clearInterval(sampler);
+        takeDelayMs = 0;
+      }
+      assert.ok(task.rushStatus().logs.some((l) => l.msg.includes('领取 3 线程')), 'startup log records taking thread count');
+    });
+
+    await t.test('V11.8 default taking is single-threaded and takeConcurrency is validated', async () => {
+      await task.taskLogin('tester', 'right');
+      assert.throws(() => task.rushStart({takeConcurrency: 21}), (e) => e.code === 'TASK_RUSH_INVALID_TAKE_CONCURRENCY');
+      takeCount = 0;
+      takeDelayMs = 40;
+      submitDelayMs = 20;
+      activeTakes = 0;
+      maxConcurrentTakes = 0;
+      try {
+        const s0 = await task.rushStart({submitConcurrency: 5});
+        assert.equal(s0.takeConcurrency, 1, 'default taking stays single-threaded for backward compatibility');
+        await waitFor(() => task.rushStatus().completed >= 2, 10000);
+        assert.equal(maxConcurrentTakes, 1, 'default mode never overlaps take requests');
+      } finally {
+        task.rushStop();
+        await waitFor(() => !task.rushStatus().running);
+        takeDelayMs = 0;
+      }
     });
 
     await t.test('rush requires login and validates maxPending', async () => {
