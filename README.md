@@ -16,6 +16,8 @@ V11.4 补充：「快速操作」起始端口固定 18081 且只读，与多开�
 
 V11.5 补充：① 总控台实例列表加升降排序（`fSort` + `naturalCmp` 自然数字序）；② 系统设置「自定义固定时间」默认今天全天（`defaultCustomRange()` + 后端 `todayRange()` 兜底）；③ 多实例同步导入账号**分页展示**（`msPageSize`/页码/跳页），`loginAllInstances()` 去掉取模循环复用，账号少于实例时只登录前 N 个并返回 `skipped/skippedInstances`，前端同步提示；④ 总控台新增「▶ 开启自动循环」「■ 停止自动循环」，`windows/gui-server.mjs` 的 `taskAutoAll()` 用各实例管理员 Token 调用 `/api/task/auto/start|stop`，端点为 `/api/task-auto/start|stop`。
 
+V11.6 补充：实例控制台「任务平台」新增**狂抢任务**（`rushStartBtn`）。后端 `naver-api/src/task-platform.mjs` 增加 `rushStart/rushStop/rushStatus` 与两个并行循环：`rushTakeLoop()` 持续抢任务，`rushSubmitLoop()` 用 worker 池（最多 `maxPending`，默认 5）**并发提交**多个任务；`rushPendingCount()` 统计在途任务，达到上限时领取循环等待提交释放名额。为支持并发，`pageLink/taskLinkParams/taskFetchPage/taskSubmitPage/taskSubmitAll` 改为显式传 `task`，不再临时改写全局 `session.task`。端点 `/api/task/rush/status|start|stop`（start 可传 `target/intervalMs/maxPending`）；控制台 `paintRush()` 展示在途/上限、并发提交中、已领取/完成/失败与日志，轮询同时拉两个 status，「停止」按钮同时停自动循环与狂抢。狂抢与自动循环互斥。
+
 ---
 
 ## 快速开始

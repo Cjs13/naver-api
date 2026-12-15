@@ -14,7 +14,8 @@ import {runSearch} from './search.mjs';
 import {transportInfo} from './naver.mjs';
 import {
   taskStatus, taskLogin, taskLogout, taskList, taskTake, taskFetchPage, taskSubmitPage, taskSubmitAll,
-  taskQueryStats, autoStatus, autoStart, autoStop, batchAccountQuery,
+  taskQueryStats, autoStatus, autoStart, autoStop, rushStatus, rushStart, rushStop,
+  batchAccountQuery,
 } from './task-platform.mjs';
 import {parseAccountsXlsx, buildResultXlsx, buildExportFilename} from './account-xlsx.mjs';
 import {
@@ -357,6 +358,22 @@ app.post('/api/task/auto/start', {
   },
 }, async (req) => autoStart(req.body));
 app.post('/api/task/auto/stop', async () => autoStop());
+
+// 狂抢任务：领取与多线程提交并行，在途任务上限默认 5 个，满了等提交释放再继续抢。
+app.get('/api/task/rush/status', async () => rushStatus());
+app.post('/api/task/rush/start', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        target: {type: 'integer', minimum: 0, maximum: 100000, default: 0},
+        intervalMs: {type: 'integer', minimum: 0, maximum: 600000, default: 0},
+        maxPending: {type: 'integer', minimum: 1, maximum: 20, default: 5},
+      },
+    },
+  },
+}, async (req) => rushStart(req.body));
+app.post('/api/task/rush/stop', async () => rushStop());
 
 // ===== 定时任务调度（按指定日期时间一次性自动启动/停止自动循环）=====
 app.get('/api/scheduler', async () => ({config: getSchedulerConfig(), status: schedulerStatus()}));

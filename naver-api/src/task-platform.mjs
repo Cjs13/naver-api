@@ -239,6 +239,7 @@ export async function taskLogin(user, pwd) {
 
 export function taskLogout() {
   runnerStop = true;
+  rushStopRequested = true;
   session = {tk: null, user: null, task: null, tasks: [], loggedAt: null, fetchCtx: null};
   completedTaskIds = new Set();
   return {ok: true};
@@ -280,11 +281,12 @@ export async function taskTake({refreshList = true} = {}) {
   return {task: taken, tasks: publicTasks(), total: session.tasks.length, listError};
 }
 
-export function pageLink(page) {
-  if (!session.task) fail('TASK_NO_TASK', 409);
+// task 可显式传入（狂抢模式下领取与提交并行，不能依赖全局 session.task）。
+export function pageLink(page, task = session.task) {
+  if (!task) fail('TASK_NO_TASK', 409);
   if (!Number.isInteger(page) || page < 1 || page > MAX_PAGE) fail('TASK_INVALID_PAGE');
-  if (!session.task.pageList.includes(page)) fail('TASK_PAGE_NOT_IN_LIST');
-  const url = new URL(session.task.link);
+  if (!task.pageList.includes(page)) fail('TASK_PAGE_NOT_IN_LIST');
+  const url = new URL(task.link);
   // 页码映射为 identity：page 1→pagingIndex=1、2→2、3→3。
   url.searchParams.set('pagingIndex', String(page));
   return url.toString();
@@ -334,8 +336,8 @@ function templateSkeleton() {
 }
 
 // 从任务 link 解析全部搜索参数（query / sort / 价格区间 / iq / eq / pagingIndex）。
-function taskLinkParams(page) {
-  const url = pageLink(page);
+function taskLinkParams(page, task = session.task) {
+  const url = pageLink(page, task);
   const p = new URL(url).searchParams;
   return {
     url,
@@ -364,9 +366,9 @@ function buildDataFromTemplate(params) {
   return out;
 }
 
-export async function taskFetchPage(page) {
-  if (!session.task) fail('TASK_NO_TASK', 409);
-  const params = taskLinkParams(page);
+export async function taskFetchPage(page, task = session.task) {
+  if (!task) fail('TASK_NO_TASK', 409);
+  const params = taskLinkParams(page, task);
   if (!params.query) fail('TASK_NO_QUERY', 409);
   // 测试注入的抓取器优先；生产走内置模板 + 参数替换。
   const data = pageFetcher
@@ -376,19 +378,19 @@ export async function taskFetchPage(page) {
   return {page, url: params.url, data};
 }
 
-export async function taskSubmitPage(page, dataOverride) {
+export async function taskSubmitPage(page, dataOverride, task = session.task) {
   if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
-  if (!session.task) fail('TASK_NO_TASK', 409);
+  if (!task) fail('TASK_NO_TASK', 409);
   let data = dataOverride;
   if (data === undefined || data === null) {
-    const fetched = await taskFetchPage(page);
+    const fetched = await taskFetchPage(page, task);
     data = fetched.data;
   }
   // res.link 的 pagingIndex 必须跟随 page：page=1 用原始 link，page=2/3 把 link 的 pagingIndex 改成对应页。
   const payload = {
     res: {
-      taskId: session.task.id,
-      link: pageLink(page),
+      taskId: task.id,
+      link: pageLink(page, task),
       page,
       source: 'api',
       data: typeof data === 'string' ? data : JSON.stringify(data),
@@ -412,42 +414,36 @@ export async function taskSubmitAll({shouldStop, onTaskComplete} = {}) {
   if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
   const list = session.tasks.slice();
   if (!list.length) fail('TASK_LIST_EMPTY', 409);
-  const previous = session.task;
+  // 不再临时改写全局 session.task：狂抢模式下领取循环与提交循环并行，改写会串任务。
   const results = [];
-  try {
-    for (const task of list) {
-      if (typeof shouldStop === 'function' && shouldStop()) break;
-      const base = {taskId: task?.id ?? null, pageList: task?.pageList?.slice() ?? [], pages: [], taskComplete: false};
-      if (!task?.id || !task?.link || !base.pageList.length) {
-        results.push({...base, error: 'TASK_INVALID'});
-        continue;
-      }
-      // V7：本会话已 task complete 的任务直接跳过，避免重复提交浪费请求。
-      if (completedTaskIds.has(task.id)) {
-        results.push({...base, skipped: true});
-        continue;
-      }
-      session.task = task;
-      session.fetchCtx = null;
-      try {
-        for (const page of base.pageList) {
-          if (typeof shouldStop === 'function' && shouldStop()) break;
-          const r = await taskSubmitPage(page);
-          base.pages.push(r);
-          if (r.taskComplete) { base.taskComplete = true; break; }
-          if (!r.pageComplete) break;
-        }
-      } catch (e) {
-        base.error = e?.detail || e?.code || e?.message || String(e);
-      }
-      results.push(base);
-      if (base.taskComplete) {
-        completedTaskIds.add(task.id);
-        if (typeof onTaskComplete === 'function') onTaskComplete(base, results);
-      }
+  for (const task of list) {
+    if (typeof shouldStop === 'function' && shouldStop()) break;
+    const base = {taskId: task?.id ?? null, pageList: task?.pageList?.slice() ?? [], pages: [], taskComplete: false};
+    if (!task?.id || !task?.link || !base.pageList.length) {
+      results.push({...base, error: 'TASK_INVALID'});
+      continue;
     }
-  } finally {
-    session.task = previous;
+    // V7：本会话已 task complete 的任务直接跳过，避免重复提交浪费请求。
+    if (completedTaskIds.has(task.id)) {
+      results.push({...base, skipped: true});
+      continue;
+    }
+    try {
+      for (const page of base.pageList) {
+        if (typeof shouldStop === 'function' && shouldStop()) break;
+        const r = await taskSubmitPage(page, undefined, task);
+        base.pages.push(r);
+        if (r.taskComplete) { base.taskComplete = true; break; }
+        if (!r.pageComplete) break;
+      }
+    } catch (e) {
+      base.error = e?.detail || e?.code || e?.message || String(e);
+    }
+    results.push(base);
+    if (base.taskComplete) {
+      completedTaskIds.add(task.id);
+      if (typeof onTaskComplete === 'function') onTaskComplete(base, results);
+    }
   }
   return {
     total: list.length,
@@ -504,6 +500,7 @@ function waitAbortable(ms) {
 export function autoStart({target = 0, intervalMs = 0} = {}) {
   if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
   if (runner.running) fail('TASK_AUTO_RUNNING', 409);
+  if (rush.running) fail('TASK_RUSH_RUNNING', 409);
   if (!Number.isInteger(target) || target < 0 || target > 100000) fail('TASK_AUTO_INVALID_TARGET');
   if (!Number.isInteger(intervalMs) || intervalMs < 0 || intervalMs > 600000) fail('TASK_AUTO_INVALID_INTERVAL');
   runner = {
@@ -577,6 +574,206 @@ async function autoLoop() {
     runner.running = false;
     runner.finishedAt = new Date().toISOString();
     runnerLog(runnerStop ? '自动循环已停止' : '自动循环结束（已达成目标）', runnerStop ? 'warn' : 'ok');
+  }
+}
+
+// ===== 狂抢任务引擎（领取与提交并行；提交侧同样并发，最多 5 个任务同时提交）=====
+// 领取循环持续抢任务；手上"未完成且未放弃"的任务达到 maxPending（默认 5）时暂停领取，
+// 等并发提交把任务做掉、名额释放后继续抢。状态只在进程内存，服务重启即清空。
+const RUSH_DEFAULT_MAX_PENDING = 5;
+let rush = {
+  running: false,
+  target: 0,          // 目标完成数，0 表示一直运行
+  intervalMs: 0,      // 每次抢任务之间的间隔
+  maxPending: RUSH_DEFAULT_MAX_PENDING,
+  completed: 0,
+  failed: 0,
+  taken: 0,
+  pending: 0,
+  submitting: [],
+  waiting: false,
+  current: null,
+  logs: [],
+  startedAt: null,
+  finishedAt: null,
+};
+let rushStopRequested = false;
+let rushTakeDone = false;
+let rushDiscarded = new Set(); // 提交失败/未完成、本轮放弃重试的任务 ID
+
+function rushLog(msg, type = '') {
+  rush.logs.unshift({time: new Date().toLocaleTimeString('zh-CN', {hour12: false}), msg, type});
+  if (rush.logs.length > 300) rush.logs.pop();
+}
+
+// 在途任务：已抢到但尚未 task complete、且未被放弃重试的任务。
+function rushPendingCount() {
+  return session.tasks.filter((t) => !completedTaskIds.has(t.id) && !rushDiscarded.has(t.id)).length;
+}
+
+function rushShouldStopTaking() {
+  return rushStopRequested || !rush.running || (rush.target > 0 && rush.completed >= rush.target);
+}
+
+function waitRush(ms) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const step = () => {
+      if (!rush.running || Date.now() - start >= ms) { resolve(); return; }
+      setTimeout(step, Math.min(100, ms - (Date.now() - start)));
+    };
+    step();
+  });
+}
+
+export function rushStatus() {
+  return {
+    running: rush.running,
+    target: rush.target,
+    intervalMs: rush.intervalMs,
+    maxPending: rush.maxPending,
+    completed: rush.completed,
+    failed: rush.failed,
+    taken: rush.taken,
+    pending: rushPendingCount(),
+    submitting: rush.submitting.slice(),
+    waiting: rush.waiting,
+    current: rush.current,
+    startedAt: rush.startedAt,
+    finishedAt: rush.finishedAt,
+    logs: rush.logs.slice(),
+  };
+}
+
+export function rushStart({target = 0, intervalMs = 0, maxPending = RUSH_DEFAULT_MAX_PENDING} = {}) {
+  if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
+  if (runner.running) fail('TASK_AUTO_RUNNING', 409);
+  if (rush.running) fail('TASK_RUSH_RUNNING', 409);
+  if (!Number.isInteger(target) || target < 0 || target > 100000) fail('TASK_AUTO_INVALID_TARGET');
+  if (!Number.isInteger(intervalMs) || intervalMs < 0 || intervalMs > 600000) fail('TASK_AUTO_INVALID_INTERVAL');
+  if (!Number.isInteger(maxPending) || maxPending < 1 || maxPending > 20) fail('TASK_RUSH_INVALID_MAX_PENDING');
+  rush = {
+    running: true, target, intervalMs, maxPending,
+    completed: 0, failed: 0, taken: 0, pending: rushPendingCount(),
+    submitting: [], waiting: false, current: null, logs: [],
+    startedAt: new Date().toISOString(), finishedAt: null,
+  };
+  rushStopRequested = false;
+  rushTakeDone = false;
+  rushDiscarded = new Set();
+  rushLog(`狂抢任务已启动：领取与多线程提交同时进行，在途任务上限 ${maxPending} 个` + (target > 0 ? `，目标完成 ${target} 个` : '，持续运行直到手动停止'));
+  void rushLoop();
+  return rushStatus();
+}
+
+export function rushStop() {
+  if (!rush.running) return rushStatus();
+  rushStopRequested = true;
+  rushLog('收到停止指令：停止继续抢任务，已在手任务继续并发提交完成', 'warn');
+  return rushStatus();
+}
+
+// 领取侧：不断抢任务，直到达到目标/停止；在途任务满 5 个就等待提交释放名额。
+async function rushTakeLoop() {
+  try {
+    while (!rushShouldStopTaking()) {
+      const pending = rushPendingCount();
+      rush.pending = pending;
+      if (pending >= rush.maxPending) {
+        if (!rush.waiting) rushLog(`在途任务已达 ${pending}/${rush.maxPending} 个，暂停抢任务，等待提交完成后继续`, 'warn');
+        rush.waiting = true;
+        await waitRush(120);
+        continue;
+      }
+      rush.waiting = false;
+      try {
+        const taken = await taskTake({refreshList: false});
+        rush.taken++;
+        rush.pending = rushPendingCount();
+        rushLog(`抢到任务 ${taken.task.taskId}（累计领取 ${rush.taken}，在途 ${rush.pending}/${rush.maxPending}）`);
+      } catch (e) {
+        rush.failed++;
+        rushLog('抢任务失败：' + (e?.detail || e?.code || e?.message || String(e)), 'err');
+        await waitRush(300);
+        continue;
+      }
+      if (rush.intervalMs > 0 && !rushShouldStopTaking()) await waitRush(rush.intervalMs);
+    }
+  } finally {
+    rushTakeDone = true;
+    rushLog('领取循环结束，等待在途任务全部提交完成', rushStopRequested ? 'warn' : '');
+  }
+}
+
+// 单个任务逐页提交（显式传 task，不依赖全局 session.task，可与其他任务并发）。
+async function rushSubmitOne(task) {
+  const out = {taskId: task.id, pageList: task.pageList.slice(), pages: [], taskComplete: false};
+  try {
+    for (const page of out.pageList) {
+      if (!rush.running) break;
+      const r = await taskSubmitPage(page, undefined, task);
+      out.pages.push(r);
+      if (r.taskComplete) { out.taskComplete = true; break; }
+      if (!r.pageComplete) break;
+    }
+    if (out.taskComplete) {
+      completedTaskIds.add(task.id);
+      rush.completed++;
+      rushLog(`任务 ${task.id} 提交完成，累计完成 ${rush.completed} 个`, 'ok');
+    } else {
+      rushDiscarded.add(task.id);
+      rush.failed++;
+      rushLog(`任务 ${task.id} 未提交完成，放弃重试`, 'err');
+    }
+  } catch (e) {
+    rushDiscarded.add(task.id);
+    rush.failed++;
+    rushLog(`任务 ${task.id} 提交异常：${e?.detail || e?.code || e?.message || String(e)}`, 'err');
+  } finally {
+    rush.pending = rushPendingCount();
+  }
+  return out;
+}
+
+// 提交侧：worker 池并发提交，最多 maxPending 个任务同时进行；与领取循环完全并行。
+async function rushSubmitLoop() {
+  const active = new Map(); // taskId -> Promise
+  try {
+    while (rush.running) {
+      while (rush.running && active.size < rush.maxPending) {
+        const task = session.tasks.find((t) => !completedTaskIds.has(t.id) && !rushDiscarded.has(t.id) && !active.has(t.id));
+        if (!task) break;
+        const p = rushSubmitOne(task).finally(() => active.delete(task.id));
+        active.set(task.id, p);
+      }
+      rush.submitting = [...active.keys()];
+      rush.current = active.size ? {taskId: rush.submitting[0], pages: []} : null;
+      rush.pending = rushPendingCount();
+      if (active.size === 0) {
+        if (rushTakeDone) break;
+        await waitRush(100);
+        continue;
+      }
+      await Promise.race([...active.values()]);
+    }
+  } finally {
+    // 退出前把已启动的提交任务跑完，避免留下"抢到但没提交"的任务。
+    if (active.size) await Promise.allSettled([...active.values()]);
+    rush.submitting = [];
+    rush.current = null;
+  }
+}
+
+async function rushLoop() {
+  try {
+    await Promise.all([rushTakeLoop(), rushSubmitLoop()]);
+  } catch (e) {
+    rushLog('狂抢任务异常：' + (e?.message || String(e)), 'err');
+  } finally {
+    rush.running = false;
+    rush.waiting = false;
+    rush.finishedAt = new Date().toISOString();
+    rushLog(rushStopRequested ? '狂抢任务已停止' : '狂抢任务结束（已达成目标）', rushStopRequested ? 'warn' : 'ok');
   }
 }
 

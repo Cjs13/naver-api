@@ -401,12 +401,13 @@ function renderTask(){
       <div class="row"><button class="btn" id="taskRunBtn">提交列表全部任务</button><span class="muted">按上方列表逐项提交，每个任务从第一页开始，收到 task complete 才进入下一个</span></div>
       <div id="taskProgress" style="margin-top:14px"></div>
     </div>
-    <div class="card"><h3>4. 自动循环</h3>
+    <div class="card"><h3>4. 自动循环 / 狂抢任务</h3>
       <div class="row"><div style="width:150px"><label>目标数量</label><input id="autoTarget" type="number" min="0" max="100000" value="0" placeholder="0=不限"></div>
       <div style="width:160px"><label>任务间隔（秒）</label><input id="autoInterval" type="number" min="0" max="600" value="0"></div>
-      <div style="align-self:end"><button class="btn" id="autoStartBtn">启动自动循环</button> <button class="btn ghost" id="autoStopBtn">停止</button></div>
-      <span class="muted">自动领任务 → 刷新列表 → 逐项提交，目标 0 表示一直循环；收到 task complete 才进入下一个任务</span></div>
+      <div style="align-self:end"><button class="btn" id="autoStartBtn">启动自动循环</button> <button class="btn ghost" id="autoStopBtn">停止</button> <button class="btn" id="rushStartBtn">⚡ 狂抢任务</button></div>
+      <span class="muted">自动循环：领任务 → 刷新列表 → 逐项提交；狂抢任务：抢任务与多线程提交同时进行，在途任务达到 5 个时等待提交减少再继续抢。目标 0 表示一直循环</span></div>
       <div id="autoProgress" style="margin-top:14px"></div>
+      <div id="rushProgress" style="margin-top:14px"></div>
     </div>
     <div class="card"><h3>5. 账户任务统计</h3>
       <div class="row">
@@ -450,6 +451,7 @@ function renderTask(){
   $('taskRunBtn').onclick=runTaskPages;
   $('autoStartBtn').onclick=startAuto;
   $('autoStopBtn').onclick=stopAuto;
+  $('rushStartBtn').onclick=startRush;
   initQueryRange();
   $('queryTodayBtn').onclick=()=>setQueryRange('today');
   $('queryMonthBtn').onclick=()=>setQueryRange('month');
@@ -583,7 +585,7 @@ async function runTaskPages(){
   finally{taskState.running=false;btn.disabled=false;btn.textContent='提交列表全部任务';}
 }
 
-let autoTimer=null,autoWasRunning=false;
+let autoTimer=null,autoWasRunning=false,rushWasRunning=false;
 function ensureAutoPolling(){
   if(autoTimer)clearInterval(autoTimer);
   autoTimer=setInterval(()=>{
@@ -594,12 +596,23 @@ function ensureAutoPolling(){
 }
 async function pollAuto(){
   try{
-    const s=await api('/task/auto/status');
-    paintAuto(s);
-    if(s.running)refreshTaskState().then(()=>paintTaskInfo());
+    const [s,rs]=await Promise.all([api('/task/auto/status'),api('/task/rush/status')]);
+    paintAuto(s);paintRush(rs);
+    if(s.running||rs.running)refreshTaskState().then(()=>paintTaskInfo());
     if(autoWasRunning&&!s.running)toast('自动循环已结束');
-    autoWasRunning=s.running;
+    if(rushWasRunning&&!rs.running)toast('狂抢任务已结束');
+    autoWasRunning=s.running;rushWasRunning=rs.running;
+    syncTaskButtons(s.running||rs.running);
   }catch{}
+}
+function syncTaskButtons(busy){
+  const takeBtn=$('taskTakeBtn'),runBtn=$('taskRunBtn'),logoutBtn=$('taskLogoutBtn');
+  if(takeBtn)takeBtn.disabled=busy;
+  if(runBtn)runBtn.disabled=busy;
+  if(logoutBtn)logoutBtn.disabled=busy;
+  const as=$('autoStartBtn'),rs=$('rushStartBtn');
+  if(as)as.disabled=busy;
+  if(rs)rs.disabled=busy;
 }
 function paintAuto(s){
   const box=$('autoProgress');if(!box)return;
@@ -613,10 +626,21 @@ function paintAuto(s){
     +'<div class="stat"><div class="k">失败</div><div class="v">'+s.failed+'</div></div>'
     +'<div class="stat"><div class="k">当前任务</div><div class="v" style="font-size:13px;word-break:break-all">'+(s.current?esc(s.current.taskId)+' · 页 '+esc(s.current.pages.join(',')):'-')+'</div></div>'
     +'<div style="margin-top:10px;max-height:200px;overflow:auto">'+logs+'</div>';
-  const takeBtn=$('taskTakeBtn'),runBtn=$('taskRunBtn'),logoutBtn=$('taskLogoutBtn');
-  if(takeBtn)takeBtn.disabled=s.running;
-  if(runBtn)runBtn.disabled=s.running;
-  if(logoutBtn)logoutBtn.disabled=s.running;
+}
+function paintRush(s){
+  const box=$('rushProgress');if(!box||!s)return;
+  const state=s.running?'<span class="tag ok">狂抢运行中</span>':'<span class="tag">未运行</span>';
+  const wait=s.waiting?'<span class="tag warn">已达上限，等待提交释放名额</span>':'';
+  const target=s.target>0?s.target:'不限';
+  const logs=s.logs.length?s.logs.slice(0,40).map(l=>'<div style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join(''):'<span class="muted">暂无运行日志</span>';
+  box.innerHTML='<div class="grid">'
+    +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
+    +'<div class="stat"><div class="k">在途任务 / 上限</div><div class="v">'+s.pending+' / '+s.maxPending+'</div></div>'
+    +'<div class="stat"><div class="k">并发提交中</div><div class="v">'+(s.submitting?s.submitting.length:0)+'</div></div>'
+    +'<div class="stat"><div class="k">已领取 / 完成 / 失败</div><div class="v">'+s.taken+' / '+s.completed+' / '+s.failed+'</div></div>'
+    +'<div class="stat"><div class="k">完成目标</div><div class="v">'+target+'</div></div>'
+    +'<div style="margin-top:10px">'+wait+'</div>'
+    +'<div style="margin-top:10px;max-height:200px;overflow:auto">'+logs+'</div>';
 }
 async function startAuto(){
   if(!taskState.loggedIn){toast('请先登录任务平台');return;}
@@ -629,8 +653,20 @@ async function startAuto(){
   finally{btn.disabled=false;btn.textContent='启动自动循环';}
 }
 async function stopAuto(){
-  try{const s=await api('/task/auto/stop',{method:'POST'});paintAuto(s);taskLog('已发送停止指令，当前任务结束后退出');}
-  catch(e){taskLog('停止失败：'+e.message,'err');}
+  try{
+    const [s,rs]=await Promise.all([api('/task/auto/stop',{method:'POST'}),api('/task/rush/stop',{method:'POST'})]);
+    paintAuto(s);paintRush(rs);taskLog('已发送停止指令，当前任务结束后退出');pollAuto();
+  }catch(e){taskLog('停止失败：'+e.message,'err');}
+}
+async function startRush(){
+  if(!taskState.loggedIn){toast('请先登录任务平台');return;}
+  const target=Number($('autoTarget').value)||0;
+  const intervalMs=(Number($('autoInterval').value)||0)*1000;
+  const btn=$('rushStartBtn');btn.disabled=true;btn.textContent='启动中...';
+  try{await api('/task/rush/start',{method:'POST',body:JSON.stringify({target,intervalMs,maxPending:5})});
+    rushWasRunning=true;taskLog('狂抢任务已启动：领取与多线程提交并行，在途上限 5 个');toast('狂抢任务已启动');pollAuto();
+  }catch(e){taskLog('启动狂抢任务失败：'+e.message,'err');toast('启动失败：'+e.message);}
+  finally{btn.disabled=Boolean(rushWasRunning);btn.textContent='⚡ 狂抢任务';}
 }
 
 // ===== 批量查询（导入 xlsx 账号 → 逐账号登录查询 → 导出 xlsx）=====
