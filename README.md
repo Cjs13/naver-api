@@ -1,27 +1,58 @@
-# 获取数据 · Windows 独立版
+# 获取数据 · Windows 独立版 V10
 
-这是一个**不需要 Docker、不需要 PostgreSQL** 的本地 API 服务：Node.js 直接运行，数据存到本地文件，自带一个单页 Web 控制台。
+本地 API 服务 + 单页控制台，**不需要 Docker、不需要 PostgreSQL、不需要逐台配置**。多实例（不同端口）共用一份「共享配置」：配置好任意一台，一键同步全部实例。
+
+## V11 内置浏览器版（单文件 exe）
+
+除本目录部署包外，另提供 V11 单文件 exe（`../NaverAPI-内置浏览器版V11/NaverAPI.exe`）：内嵌 Node 运行时 + 全部代码 + WebView2 内置浏览器窗口，双击即弹出独立软件窗口（单窗口、多实例作为标签页），不再依赖外部 Edge/Chrome，源码不再明文散落。详见随包《使用说明.md》。
+
+V11.1 补充：专属 logo 已用于总控台、标签栏、实例控制台与 exe 软件图标；首次运行弹出原生安装向导（安装路径可选 + 释放进度条），`NAVER_AUTO_INSTALL=1` 可无人值守；总控台「安装路径」可随时更换目录并迁移数据。实现见 `launcher/main.go`、`launcher/wizard_windows.go`，向导在独立 `--setup` 辅助进程中运行以避免影响实例派生。
+
+V11.2 补充：以 GUI 子系统编译，双击不再闪出黑色控制台窗口；实例控制台移除「API Key 管理」（无需创建 Key，管理员 Token 可直接调用 `/v1/*`），概览页改为「当前实例 / 快速接入」；修复实例控制台左上角 logo 因 CSP 未放行 `data:` 图片而加载失败。版本标记 `NaverAPI-Embedded-V11.2`，覆盖旧 exe 会静默重释放运行环境并保留账号数据。
+
+V11.3 补充：总控台实例列表支持分页（每页 10/20/50/100 条、页码与跳页）与筛选（实例名称模糊搜索、运行中/已停止状态），筛选分页基于本地缓存即时重绘，状态未变化时自动刷新不重绘表格。实现见 `windows/gui/index.html` 的 `filteredRows()` / `renderTable()` / `renderPager()`。
+
+V11.4 补充：「快速操作」起始端口固定 18081 且只读，与多开数量互换位置；新增「▶ 启动全部」（`GET/POST /api/start-all`，复用 `windows/manage.mjs` 的 `startAllInstances()`），按原端口与数据目录启动所有已停止实例。**关闭窗口需先停止全部实例**：`launcher/main.go` 的 `installCloseGuard()` 拦截原生 `WM_CLOSE`，壳页 `windows/gui/shell.html` 转发退出请求，总控台弹出确认框（「一键关闭全部实例」/「取消」），确认后轮询 `/api/state` 等到运行实例为 0 才调用 `exitApp` 放行退出。
+
+V11.5 补充：① 总控台实例列表加升降排序（`fSort` + `naturalCmp` 自然数字序）；② 系统设置「自定义固定时间」默认今天全天（`defaultCustomRange()` + 后端 `todayRange()` 兜底）；③ 多实例同步导入账号**分页展示**（`msPageSize`/页码/跳页），`loginAllInstances()` 去掉取模循环复用，账号少于实例时只登录前 N 个并返回 `skipped/skippedInstances`，前端同步提示；④ 总控台新增「▶ 开启自动循环」「■ 停止自动循环」，`windows/gui-server.mjs` 的 `taskAutoAll()` 用各实例管理员 Token 调用 `/api/task/auto/start|stop`，端点为 `/api/task-auto/start|stop`。
+
+---
 
 ## 快速开始
 
 ```bat
-双击 管理控制台.cmd
+双击 总控台.cmd
 ```
 
-或命令行：
+双击后会弹出一个**独立的图形界面窗口**（无浏览器地址栏，像桌面程序）。在窗口里用鼠标即可：多开实例（自动分配不同端口）、启动/停止单个实例、打开控制台（自动登录）、查看日志、删除实例、停止全部、清除全部数据。每 3 秒自动刷新实例状态。黑色 CMD 窗口会立即消失，只留图形窗口。
+
+命令行等价操作：
 
 ```bat
 npm run setup
 npm start
 ```
 
-打开 <http://127.0.0.1:18080/>，管理员 Token 在 `naver-api/data/admin-token.txt`。
+打开 <http://127.0.0.1:18080/>，管理员 Token 在 `naver-api/data/<实例名>/admin-token.txt`。
 
-首次进入控制台后：
+## V10 新功能
 
-1. 在「API Key 管理」创建一个 Key。
-2. 想先体验接口：在「接口设置」打开「演示数据模式」，然后到「快速调试」发一条请求。
-3. 要真实采集：在「接口设置」填入 Naver 搜索页的请求头（Cookie / User-Agent / X-NStore-PageSession-Id），关闭演示模式。
+0. **图形总控台（V10.1 新增）**：双击 `总控台.cmd` 弹出图形窗口管理所有实例（多开/启动/停止/删除/打开控制台/日志），本地服务只监听 `127.0.0.1`，页面内嵌随机令牌。
+1. **一键同步配置到所有实例**（左侧「多实例同步」或「接口设置」/「系统设置」里的同步按钮）
+   - 同步内容：接口设置（代理/缓存/限流/最大页数/演示模式）、自动循环定时任务、批量查询定时任务、Naver 请求头。
+   - 共享配置写在 `naver-api/data/_shared-config.json`，请求头写在 `naver-api/data/_shared-session-headers.json`，所有实例运行时读取，立即生效，无需重启。
+   - 共享生效后，任意实例保存设置都会同步给全部实例；也可一键「清除共享」恢复各实例独立。
+   - API Key 与管理员 Token 仍各实例独立，不会被覆盖。
+
+2. **全部实例一键账号密码登录**（左侧「多实例同步」）
+   - 导入含「账号」「密码」列的 xlsx，选择后立即解析，展示「实例 → 账号」分配预览。
+   - 点「一键登录所有实例」：按端口顺序把账号分配给所有运行中且 Token 可读的实例，每个实例用各自 Token 调自己的登录接口，登录态留在该实例进程内。账号少于实例时循环复用。
+
+3. **批量查询定时任务 + 本地导出**（左侧「系统设置」第二个卡片）
+   - 每天 `HH:mm` 定时执行：按导入的 xlsx 账号逐账号登录查询统计。
+   - 时间范围支持：今天 / 昨天 / 本月 / 最近 7 天 / 自定义固定时间。
+   - 导出到运行本服务的电脑上的指定目录（或 `.xlsx` 文件），按日期命名 `账号统计_YYYY-MM-DD.xlsx`，不覆盖历史。
+   - 多实例同步后只由配置该任务的实例（`runner`）执行一次，不会重复导出。也有「立即执行一次」按钮便于验证。
 
 ## 调用示例
 
@@ -32,13 +63,11 @@ curl -s http://127.0.0.1:18080/v1/search \
   -d '{"query":"无线耳机"}'
 ```
 
-详细使用见 [README_Windows.md](README_Windows.md) 和 [naver-api/README.md](naver-api/README.md)。
+详细使用见 [安装部署教程.md](安装部署教程.md) 和 [naver-api/README.md](naver-api/README.md)。
 
 ## 结构
 
-- `naver-api/` — 独立 API 服务与控制台（本地文件存储）
-- `platform-client/` — 可选的浏览器连接器
-- `windows/` — 启动/停止脚本
-- `naver-api/.legacy/` — 原 Docker / PostgreSQL / React 管理后台归档（不参与运行）
-
-旧 Docker 部署与后台已归档，不再启动。原有 `.windows/secrets` 是历史私有数据，未做改动；确认不再需要后可自行处理。
+- `naver-api/` — API 服务与控制台（本地 JSON 文件存储）
+- `windows/` — 图形总控台（`gui-server.mjs` + `gui/index.html`）与多实例管理脚本
+- `.windows/instances/` — 实例运行状态（pid / 端口 / 数据目录 / 历史档案）
+- `总控台.cmd` — 唯一 CMD 入口

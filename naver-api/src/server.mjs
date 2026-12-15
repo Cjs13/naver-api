@@ -5,24 +5,35 @@ import {
   getState, save, adminToken, wasTokenGenerated, verifyAdminToken,
   createKey, findKeyByToken, revokeKey, addLog, publicKeyView,
   instanceName, dataRelativeDir,
+  getSharedHeaders, hasSharedHeaders, setSharedHeaders, clearSharedHeaders,
+  getSharedConfig, hasSharedConfig, setSharedConfig, clearSharedConfig, getEffectiveSettings,
+  getEffectiveBatchSchedule,
 } from './store.mjs';
 import {PublicError} from './security.mjs';
 import {runSearch} from './search.mjs';
 import {transportInfo} from './naver.mjs';
 import {
   taskStatus, taskLogin, taskLogout, taskList, taskTake, taskFetchPage, taskSubmitPage, taskSubmitAll,
-  taskQueryStats, autoStatus, autoStart, autoStop,
+  taskQueryStats, autoStatus, autoStart, autoStop, batchAccountQuery,
 } from './task-platform.mjs';
+import {parseAccountsXlsx, buildResultXlsx, buildExportFilename} from './account-xlsx.mjs';
+import {
+  getSchedulerConfig, setSchedulerConfig, schedulerStatus, startScheduler, stopScheduler,
+} from './scheduler.mjs';
+import {
+  setBatchScheduleConfig, runBatchOnce, batchSchedulerStatus, startBatchScheduler, stopBatchScheduler,
+} from './batch-scheduler.mjs';
+import {listInstances, loginAllInstances} from './instance-registry.mjs';
 
 const port = Number(process.env.PORT || 18080);
 const host = process.env.HOST || '127.0.0.1';
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
 
-const app = Fastify({bodyLimit: 64 * 1024, logger: false});
+const app = Fastify({bodyLimit: 8 * 1024 * 1024, logger: false});
 const hits = new Map();
 
 function rateLimit(keyId) {
-  const limit = Math.max(1, Number(getState().settings.rateLimit) || 60);
+  const limit = Math.max(1, Number(getEffectiveSettings().rateLimit) || 60);
   const now = Date.now();
   const entry = hits.get(keyId);
   if (!entry || now - entry.start >= 60_000) {
@@ -35,23 +46,32 @@ function rateLimit(keyId) {
 
 app.addHook('onRequest', async (req, reply) => {
   reply.header('X-Content-Type-Options', 'nosniff')
-    .header('X-Frame-Options', 'DENY')
+    // 服务只监听 127.0.0.1。控制台需要被本机总控台（18090）以 iframe 承载，
+    // 父子页面跨端口即跨源，X-Frame-Options 的 SAMEORIGIN/DENY 都会拒绝加载。
+    // 改用 CSP 精确放行本机任意端口、任意主机名的父页面嵌入，外部站点仍被阻止。
+    .header('Content-Security-Policy', "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*")
     .header('Referrer-Policy', 'no-referrer');
   const path = (req.raw.url || '').split('?')[0];
   req.logStart = Date.now();
   if (path.startsWith('/v1/')) {
     reply.header('Cache-Control', 'no-store').header('Vary', 'Authorization');
     if (/[?&](?:api_?key|token)=/i.test(req.raw.url || '')) throw new PublicError(400, 'AUTH_HEADER_REQUIRED');
-    const match = /^Bearer (nk_[0-9a-f-]{36}_[A-Za-z0-9_-]{43})$/.exec(req.headers.authorization || '');
-    const key = match ? findKeyByToken(match[1]) : null;
-    if (!key) throw new PublicError(401, 'UNAUTHORIZED');
-    if (rateLimit(key.id)) {
+    const bearer = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1] || '';
+    // 控制台已移除「API Key 管理」，不需要再创建 Key：管理员 Token 可直接调用 /v1/*。
+    // 历史创建的 nk_ Key 仍保持兼容，不破坏既有客户端。
+    const key = bearer.startsWith('nk_') ? findKeyByToken(bearer) : null;
+    const isAdmin = !key && verifyAdminToken(bearer);
+    if (!key && !isAdmin) throw new PublicError(401, 'UNAUTHORIZED');
+    if (rateLimit(key ? key.id : 'admin')) {
       reply.header('Retry-After', '60');
       throw new PublicError(429, 'RATE_LIMITED');
     }
     req.apiKey = key;
-    key.lastUsedAt = new Date().toISOString();
-    save();
+    req.adminMode = isAdmin;
+    if (key) {
+      key.lastUsedAt = new Date().toISOString();
+      save();
+    }
   }
   if (path.startsWith('/api/')) {
     reply.header('Cache-Control', 'no-store');
@@ -92,7 +112,8 @@ app.setErrorHandler((error, req, reply) => {
 app.get('/health', async () => ({status: 'ok', instance: instanceName, port, transport: transportInfo()}));
 
 app.get('/v1/me', async (req) => ({
-  keyId: req.apiKey.id, name: req.apiKey.name, prefix: req.apiKey.prefix,
+  keyId: req.apiKey?.id ?? null, name: req.apiKey?.name ?? '管理员', prefix: req.apiKey?.prefix ?? null,
+  mode: req.adminMode ? 'admin-token' : 'api-key',
 }));
 
 app.post('/v1/search', {
@@ -139,8 +160,11 @@ app.get('/api/overview', async () => {
     activeKeys: keys.length,
     totalCalls: state.logs.length,
     searches: Object.keys(state.searches).length,
-    demo: Boolean(state.settings.demo),
-    sessionReady: Boolean(state.settings.sessionHeaders?.cookie),
+    demo: Boolean(getEffectiveSettings().demo),
+    sessionReady: Boolean(getSharedHeaders()?.cookie || state.settings.sessionHeaders?.cookie),
+    sharedHeaders: hasSharedHeaders(),
+    sharedConfig: hasSharedConfig(),
+    sharedConfigSource: getSharedConfig()?.sourceInstance || '',
     transport: transportInfo(),
     port,
     instance: instanceName,
@@ -165,7 +189,8 @@ app.delete('/api/keys/:id', {
 });
 
 app.get('/api/logs', async () => ({logs: getState().logs.slice(0, 100)}));
-app.get('/api/settings', async () => ({settings: getState().settings}));
+// 返回实际生效的设置（共享配置优先），让控制台显示的是同步后的值，而不是各实例过期的本地旧值。
+app.get('/api/settings', async () => ({settings: getEffectiveSettings()}));
 app.put('/api/settings', {
   schema: {
     body: {
@@ -184,7 +209,68 @@ app.put('/api/settings', {
 }, async (req) => {
   getState().settings = {...getState().settings, ...req.body};
   save();
+  // 共享配置生效时，任意实例保存都同步给全部实例（无需再逐台填写）。
+  if (hasSharedConfig()) {
+    const {sessionHeaders, ...syncable} = req.body;
+    setSharedConfig({settings: syncable});
+  }
   return {ok: true};
+});
+
+// ===== 全局共享请求头（跨实例统一，一次导入所有实例生效）=====
+app.get('/api/shared-headers', async () => {
+  const headers = getSharedHeaders();
+  return {enabled: headers !== null, headers: headers || {}, fallback: getState().settings.sessionHeaders || {}};
+});
+app.put('/api/shared-headers', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['headers'],
+      properties: {headers: {type: 'object', additionalProperties: {type: 'string'}}},
+    },
+  },
+}, async (req) => {
+  const saved = setSharedHeaders(req.body.headers);
+  return {ok: true, headers: saved};
+});
+app.delete('/api/shared-headers', async () => {
+  clearSharedHeaders();
+  return {ok: true};
+});
+
+// ===== V10 全局共享配置（一次配置，所有实例同步）=====
+app.get('/api/shared-config', async () => ({
+  enabled: hasSharedConfig(),
+  config: getSharedConfig() || null,
+  instance: instanceName,
+  preview: hasSharedConfig() ? {
+    settings: getEffectiveSettings(),
+    scheduler: getSchedulerConfig(),
+  } : null,
+}));
+app.put('/api/shared-config', async (req) => {
+  try { return {ok: true, config: setSharedConfig({...req.body, sourceInstance: instanceName})}; }
+  catch (e) { throw new PublicError(400, e?.message || 'SHARED_CONFIG_INVALID'); }
+});
+app.delete('/api/shared-config', async () => {
+  clearSharedConfig();
+  return {ok: true};
+});
+// 一键同步：把当前实例的设置 / 定时任务 / 批量查询定时任务快照写入共享，
+// 同时把当前实例的请求头写入共享请求头，其它实例立即生效。
+app.post('/api/sync-now', async () => {
+  const state = getState();
+  const {sessionHeaders, scheduler: _sched, batchSchedule: _batch, ...settings} = state.settings;
+  const cfg = setSharedConfig({
+    settings,
+    scheduler: getSchedulerConfig(),
+    batchSchedule: getEffectiveBatchSchedule(),
+    sourceInstance: instanceName,
+  });
+  if (sessionHeaders && Object.keys(sessionHeaders).length) setSharedHeaders(sessionHeaders);
+  addLog({method: 'SYNC', path: '/sync-now', keyName: '配置同步', status: 200, durationMs: 0, detail: `from ${instanceName}`});
+  save();
+  return {ok: true, config: cfg, instance: instanceName, headersSynced: Object.keys(sessionHeaders || {}).length};
 });
 
 app.post('/api/test', {
@@ -272,16 +358,159 @@ app.post('/api/task/auto/start', {
 }, async (req) => autoStart(req.body));
 app.post('/api/task/auto/stop', async () => autoStop());
 
+// ===== 定时任务调度（按指定日期时间一次性自动启动/停止自动循环）=====
+app.get('/api/scheduler', async () => ({config: getSchedulerConfig(), status: schedulerStatus()}));
+app.put('/api/scheduler', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        enabled: {type: 'boolean'},
+        startTime: {type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T([01]\\d|2[0-3]):[0-5]\\d$'},
+        stopTime: {type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T([01]\\d|2[0-3]):[0-5]\\d$'},
+        target: {type: 'integer', minimum: 0, maximum: 100000},
+        intervalMs: {type: 'integer', minimum: 0, maximum: 600000},
+      },
+    },
+  },
+}, async (req) => {
+  try {
+    const config = setSchedulerConfig(req.body);
+    if (hasSharedConfig()) setSharedConfig({scheduler: config});
+    return {ok: true, config};
+  } catch (e) { throw new PublicError(400, e?.message || 'SCHED_INVALID'); }
+});
+
+// ===== 批量账号统计（导入 xlsx → 逐账号登录查询 → 导出 xlsx）=====
+// 上传解析：前端把 xlsx 读成 base64 传来，后端解析出账号/密码列表（不落盘、不进日志）。
+app.post('/api/batch/parse', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['file'],
+      properties: {file: {type: 'string', minLength: 1, maxLength: 6 * 1024 * 1024}},
+    },
+  },
+}, async (req) => {
+  try {
+    return {ok: true, ...parseAccountsXlsx(req.body.file)};
+  } catch (e) {
+    const code = e?.message || 'PARSE_FAILED';
+    throw new PublicError(400, code === 'EMPTY_FILE' || code === 'INVALID_XLSX' || code === 'NO_ACCOUNTS_FOUND' ? code : 'PARSE_FAILED');
+  }
+});
+// 逐账号查询：一次处理一个账号（登录拿 tk + 查询统计），前端串行调用以展示进度。
+// 用局部 tk，不污染「任务平台」页当前登录的 session；单账号失败只返回该行 error。
+app.post('/api/batch/query', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['user', 'pwd', 'st', 'et'],
+      properties: {
+        user: {type: 'string', minLength: 1, maxLength: 200},
+        pwd: {type: 'string', minLength: 1, maxLength: 500},
+        owner: {type: 'string', maxLength: 200},
+        st: {type: 'string', minLength: 16, maxLength: 19},
+        et: {type: 'string', minLength: 16, maxLength: 19},
+      },
+    },
+  },
+}, async (req) => {
+  const {user, pwd, st, et, owner} = req.body;
+  const withOwner = (row) => ({...row, owner: owner ?? ''});
+  try {
+    return {ok: true, row: withOwner(await batchAccountQuery(user, pwd, st, et))};
+  } catch (e) {
+    return {ok: false, row: withOwner({user, pwd, st, et, error: e?.detail || e?.code || e?.message || String(e)})};
+  }
+});
+// 导出：把查询结果生成 xlsx，返回 base64 由前端下载。
+app.post('/api/batch/export', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['rows'],
+      properties: {
+        rows: {type: 'array', maxItems: 10000, items: {
+          type: 'object', additionalProperties: true,
+          properties: {
+            user: {type: 'string'}, pwd: {type: 'string'}, owner: {type: 'string'}, st: {type: 'string'}, et: {type: 'string'},
+            total: {type: 'integer'}, completed: {type: 'integer'}, rate: {type: 'string'}, error: {type: 'string'},
+          },
+        }},
+        st: {type: 'string'}, et: {type: 'string'},
+      },
+    },
+  },
+}, async (req) => ({
+  ok: true,
+  file: buildResultXlsx(req.body.rows, req.body.st, req.body.et),
+  filename: buildExportFilename(req.body.rows, req.body.st, req.body.et),
+}));
+
+// ===== V10 批量查询定时任务（每天 HH:mm 批量查询并导出到本地路径）=====
+app.get('/api/batch-scheduler', async () => {
+  const status = batchSchedulerStatus();
+  return {config: status.config, status};
+});
+app.put('/api/batch-scheduler', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        enabled: {type: 'boolean'},
+        time: {type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$'},
+        rangeMode: {type: 'string', enum: ['today', 'yesterday', 'month', 'last7', 'custom']},
+        st: {type: 'string', maxLength: 19},
+        et: {type: 'string', maxLength: 19},
+        exportPath: {type: 'string', maxLength: 500},
+        accounts: {type: 'array', maxItems: 500, items: {
+          type: 'object', additionalProperties: true,
+          properties: {user: {type: 'string'}, pwd: {type: 'string'}},
+        }},
+      },
+    },
+  },
+}, async (req) => {
+  try { return {ok: true, config: setBatchScheduleConfig(req.body)}; }
+  catch (e) { throw new PublicError(400, e?.message || 'BATCH_SCHED_INVALID'); }
+});
+app.post('/api/batch-scheduler/run', async () => {
+  try { return {ok: true, result: await runBatchOnce(getEffectiveBatchSchedule(), {trigger: 'manual'})}; }
+  catch (e) { throw new PublicError(400, e?.message || 'BATCH_SCHED_RUN_FAILED'); }
+});
+
+// ===== V10 多实例编排：列出实例 / 导入账号一键登录全部实例 =====
+app.get('/api/instances', async () => ({instances: await listInstances()}));
+app.post('/api/task/login-all', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['accounts'],
+      properties: {
+        accounts: {type: 'array', minItems: 1, maxItems: 500, items: {
+          type: 'object', additionalProperties: false, required: ['user', 'pwd'],
+          properties: {user: {type: 'string', minLength: 1, maxLength: 200}, pwd: {type: 'string', minLength: 1, maxLength: 500}, owner: {type: 'string', maxLength: 200}},
+        }},
+      },
+    },
+  },
+}, async (req) => {
+  try { return {ok: true, ...(await loginAllInstances(req.body.accounts))}; }
+  catch (e) { throw new PublicError(400, e?.message || 'LOGIN_ALL_FAILED'); }
+});
+
 // 把当前实例的管理员 Token 注入控制台，实现本机打开即自动登录（服务仅监听 127.0.0.1，
 // Token 不对外暴露；用户仍可在控制台退出登录并手动输入）。
+// 网页 logo（base64 data URI）随页面内嵌，避免额外的静态资源路由。
+let logoDataURI = '';
+try { logoDataURI = readFileSync(fileURLToPath(new URL('../console/logo.b64', import.meta.url)), 'utf8').trim(); } catch {}
 const consoleHtml = readFileSync(fileURLToPath(new URL('../console/index.html', import.meta.url)), 'utf8')
   .replaceAll('__INSTANCE__', instanceName)
   .replaceAll('__DATA_DIR__', dataRelativeDir)
-  .replaceAll('__AUTOTOKEN__', adminToken());
+  .replaceAll('__AUTOTOKEN__', adminToken())
+  .replaceAll('__LOGO__', logoDataURI);
 for (const path of ['/', '/console', '/console/']) {
   app.get(path, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store')
-      .header('Content-Security-Policy', "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+      // 放行本机总控台以 iframe 承载本控制台；iframe 跨端口属跨源，不能用 SAMEORIGIN/none。
+      .header('Content-Security-Policy', "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' http://127.0.0.1:* http://localhost:*")
       .type('text/html; charset=utf-8').send(consoleHtml);
   });
 }
@@ -298,10 +527,12 @@ app.get('/openapi.json', async () => ({
   components: {securitySchemes: {bearerAuth: {type: 'http', scheme: 'bearer'}}},
 }));
 
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void app.close(); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { stopScheduler(); stopBatchScheduler(); void app.close(); });
 
 const token = adminToken();
 await app.listen({host, port});
+startScheduler();
+startBatchScheduler();
 console.log(`[naver-api-${instanceName}] 控制台  http://${host}:${port}/`);
 console.log(`[naver-api-${instanceName}] 健康检查 http://${host}:${port}/health`);
 console.log(`[naver-api-${instanceName}] 管理员 Token: ${token}`);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, existsSync} from 'node:fs';
+import vm from 'node:vm';
 
 const root = new URL('../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -32,8 +33,56 @@ test('legacy admin UI and Docker deployment files are not active', () => {
 test('single-page console and core adapter are present', () => {
   const html = read('naver-api/console/index.html');
   assert(html.includes('快速调试'));
-  assert(html.includes('API Key 管理'));
+  // API Key 管理已按需求移除，控制台不再提供创建 Key 的入口。
+  assert(!html.includes('API Key 管理'));
+  assert(!html.includes('去创建 Key'));
+  assert(html.includes('快速接入'));
   assert(html.includes('接口设置'));
   assert(read('naver-api/src/naver.mjs').includes('createNaverAdapter'));
   assert(read('naver-api/src/search.mjs').includes('runSearch'));
+});
+
+test('GUI inline script has valid syntax', () => {
+  // 页面 JS 一旦有语法错误，所有按钮与退出流程都会静默失效，必须把语法纳入回归。
+  for (const file of ['windows/gui/index.html', 'windows/gui/shell.html']) {
+    const html = read(file);
+    const m = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(m, file + ' has inline script');
+    assert.doesNotThrow(() => new vm.Script(m[1]), file + ' inline script syntax');
+  }
+});
+
+test('V11.5 fixes: sorting, custom-time default, account paging/no-reuse, auto-loop', () => {
+  const gui = read('windows/gui/index.html');
+  assert(gui.includes('id="fSort"') && gui.includes('naturalCmp'), 'instance list sorts by numeric order');
+  assert(gui.includes('id="autoStartAllBtn"') && gui.includes('/api/task-auto/'), 'one-click auto-loop buttons');
+  const gs = read('windows/gui-server.mjs');
+  assert(gs.includes("path === '/api/task-auto/start'") && gs.includes('taskAutoAll'), 'GUI orchestrates auto-loop');
+  const html = read('naver-api/console/index.html');
+  assert(html.includes('defaultCustomRange') && html.includes('id="bsTodayBtn"'), 'custom fixed time has a default');
+  assert(html.includes('id="msPageSize"') && html.includes('data-mpg="jump"'), 'imported accounts are paginated');
+  assert(html.includes('不会重复登录同一账号'), 'no repeated login hint');
+  const reg = read('naver-api/src/instance-registry.mjs');
+  assert(!reg.includes('accounts[i % accounts.length]'), 'no round-robin account reuse');
+  assert(reg.includes('skippedInstances'), 'unassigned instances are reported');
+  assert(read('naver-api/src/batch-scheduler.mjs').includes('todayRange'), 'backend default custom range');
+});
+
+test('launcher intercepts native close button for exit confirmation', () => {
+  const go = read('launcher/main.go');
+  assert(go.includes('func installCloseGuard'), 'installs window close guard');
+  assert(go.includes('guardedWndProc') && go.includes('WM_CLOSE intercepted'), 'intercepts WM_CLOSE');
+  assert(go.includes('__naverRequestExit'), 'asks shell page for exit confirmation');
+  assert(go.includes('atomic.StoreInt32(&allowClose, 1)'), 'only exitApp allows the real close');
+  const manage = read('windows/manage.mjs');
+  assert(manage.includes('export async function startAllInstances'), 'start-all reuses manage.mjs');
+  const server = read('windows/gui-server.mjs');
+  assert(server.includes("path === '/api/start-all'"), 'GUI exposes start-all endpoint');
+});
+
+test('instance console CSP allows inline base64 logo images', () => {
+  const server = read('naver-api/src/server.mjs');
+  // default-src 'none' 下必须显式放行 data: 图片，否则左上角 logo 加载失败。
+  assert(server.includes("img-src 'self' data:"));
+  assert(server.includes("frame-ancestors 'self' http://127.0.0.1:*"));
 });

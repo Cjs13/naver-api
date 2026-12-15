@@ -8,3 +8,13 @@ node_modules/
 
 ._*
 data/
+
+# V11 内置浏览器版：构建产物与本地运行数据不入库（源码可复现构建）
+launcher/runtime/
+launcher/*.exe
+windows/.legacy-docker/
+naver-api/.legacy/
+*.log
+.log
+.tmp-wv/
+.workbuddy/

@@ -3,11 +3,11 @@ import {normalizeQuery, PAGE_SIZE, parsePageNumber} from './contracts.mjs';
 import {mapProduct} from './product.mjs';
 import {SourceError, createNaverAdapter, transportInfo} from './naver.mjs';
 import {PublicError} from './security.mjs';
-import {getState, save} from './store.mjs';
+import {getState, save, getSharedHeaders, getEffectiveSettings} from './store.mjs';
 
 function findFreshSearch(query) {
   const state = getState();
-  const ttl = Number(state.settings.cacheMinutes || 0) * 60_000;
+  const ttl = Number(getEffectiveSettings().cacheMinutes || 0) * 60_000;
   const candidates = Object.values(state.searches)
     .filter((s) => s.query === query)
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
@@ -103,7 +103,7 @@ export async function runSearch(rawQuery, rawPage, {refresh = false} = {}) {
   let search = refresh ? null : findFreshSearch(query);
   if (search && search.pages[page]) return pageView(search, page, search.pages[page], true);
   if (!search) {
-    search = newSearch(query, state.settings.demo ? 'demo' : 'live');
+    search = newSearch(query, getEffectiveSettings().demo ? 'demo' : 'live');
     state.searches[search.id] = search;
     save();
   }
@@ -116,19 +116,21 @@ export async function runSearch(rawQuery, rawPage, {refresh = false} = {}) {
     return pageView(search, page, search.pages[page], false);
   }
 
-  const headers = state.settings.sessionHeaders ?? {};
+  // 全局共享请求头优先（一次导入、所有实例统一）；没有共享时才回退到实例自己的配置。
+  const headers = getSharedHeaders() || state.settings.sessionHeaders || {};
+  const effective = getEffectiveSettings();
   if (!headers.cookie || !headers['user-agent'] || !headers['x-nstore-pagesession-id']) {
     delete state.searches[search.id];
     save();
     throw new PublicError(409, 'SESSION_NOT_CONFIGURED');
   }
 
-  const maxPages = Math.min(100, Math.max(1, Number(state.settings.maxPages) || 20));
+  const maxPages = Math.min(100, Math.max(1, Number(effective.maxPages) || 20));
   if (page > maxPages) throw new PublicError(400, 'PAGE_LIMIT_EXCEEDED');
 
   let adapter = null;
   try {
-    adapter = await createNaverAdapter(headers, state.settings.proxy || '');
+    adapter = await createNaverAdapter(headers, effective.proxy || '');
     const highest = Math.max(0, ...Object.keys(search.pages).map(Number));
     for (let current = highest + 1; current <= page; current++) {
       if (!search.hasMore) break;
