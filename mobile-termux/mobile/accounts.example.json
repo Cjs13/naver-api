@@ -1,0 +1,11 @@
+{
+  "note": "账号清单示例：复制为 accounts.json（本目录）并填入真实账号；port 每个实例不同即可",
+  "intervalMs": 500,
+  "startTime": "",
+  "stopTime": "",
+  "accounts": [
+    {"name": "shop01", "user": "your_account_1", "pwd": "your_password_1", "port": 18080},
+    {"name": "shop02", "user": "your_account_2", "pwd": "your_password_2", "port": 18081},
+    {"name": "shop03", "user": "your_account_3", "pwd": "your_password_3", "port": 18082}
+  ]
+}
