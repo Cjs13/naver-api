@@ -39,11 +39,13 @@ mock.post('/api/ve/dd56a31a7b86', async (req) => {
   maxConcurrentSubmits = Math.max(maxConcurrentSubmits, activeSubmits);
   const page = req.body?.res?.page;
   const taskId = req.body?.res?.taskId;
-  submitLog.push({taskId, page});
+  const rec = {taskId, page, start: Date.now(), end: 0};
+  submitLog.push(rec);
   try {
     await new Promise((r) => setTimeout(r, submitDelayMs));
   } finally {
     activeSubmits--;
+    rec.end = Date.now();
   }
   return {res: {code: '200', desc: null}, output: {id: taskId, result: 'SUCCESS', desc: page >= 2 ? 'task complete' : 'page complete'}};
 });
@@ -100,14 +102,14 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 5-t
       assert.ok(end.completed > 0);
       assert.ok(end.failed === 0, 'no failures in the happy path');
       assert.ok(end.logs.some((l) => l.msg.includes('暂停抢任务')), 'log records waiting for slot release');
-      // 每个完成任务都是 page1 -> page2(task complete)，没有串任务
+      // 每个完成任务都提交了 page1 与 page2（V11.7 多页并发，到达顺序不保证，按页号排序比较）
       const byTask = new Map();
       for (const s of submitLog) {
         if (!byTask.has(s.taskId)) byTask.set(s.taskId, []);
         byTask.get(s.taskId).push(s.page);
       }
       assert.ok(byTask.size >= 5, 'multiple distinct tasks were submitted');
-      for (const [id, pages] of byTask) assert.deepEqual(pages, [1, 2], 'task ' + id + ' submitted page 1 then 2');
+      for (const [id, pages] of byTask) assert.deepEqual([...pages].sort(), [1, 2], 'task ' + id + ' submitted page 1 and 2');
     });
 
     await t.test('rush stop finishes in-flight tasks before exiting', async () => {
@@ -150,6 +152,79 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 5-t
       assert.doesNotThrow(() => task.rushStart({target: 1, intervalMs: 0}));
       task.rushStop();
       await waitFor(() => !task.rushStatus().running);
+    });
+
+    await t.test('V11.7 FIFO: earliest taken tasks are submitted first, pages of one task overlap', async () => {
+      await task.taskLogin('tester', 'right');
+      takeCount = 0;
+      submitLog.length = 0;
+      submitDelayMs = 80;
+      maxConcurrentSubmits = 0;
+      const s0 = await task.rushStart({target: 0, intervalMs: 0, maxPending: 5, submitConcurrency: 2});
+      assert.equal(s0.submitConcurrency, 2);
+      assert.equal(s0.pageParallel, true, 'multi-page parallel acceleration is on by default');
+      try {
+        await waitFor(() => task.rushStatus().completed >= 4, 10000);
+        const mid = task.rushStatus();
+        assert.ok(mid.submitting.length <= 2, 'submitConcurrency caps concurrent submissions, got ' + mid.submitting.length);
+        assert.ok(Array.isArray(mid.queue), 'status exposes the FIFO submission queue');
+      } finally {
+        task.rushStop();
+        await waitFor(() => !task.rushStatus().running);
+      }
+      // 按首次提交请求记录任务顺序：必须是领取顺序 RUSH1, RUSH2, ...
+      const firstSeen = [];
+      for (const s of submitLog) if (!firstSeen.includes(s.taskId)) firstSeen.push(s.taskId);
+      const nums = firstSeen.map((id) => Number(String(id).replace('RUSH', '')));
+      assert.ok(nums.length >= 4, 'enough tasks to observe ordering, got ' + nums.length);
+      for (let i = 1; i < nums.length; i++) {
+        assert.ok(nums[i] >= nums[i - 1], 'FIFO violated: ' + firstSeen.join(' -> '));
+      }
+      // 同一任务的 page1 与 page2 请求时间区间重叠 = 多页并发加速生效
+      const byTask = new Map();
+      for (const s of submitLog) {
+        if (!byTask.has(s.taskId)) byTask.set(s.taskId, []);
+        byTask.get(s.taskId).push(s);
+      }
+      let overlapping = 0;
+      for (const recs of byTask.values()) {
+        const p1 = recs.find((r) => r.page === 1), p2 = recs.find((r) => r.page === 2);
+        if (p1 && p2 && p1.start < p2.end && p2.start < p1.end) overlapping++;
+      }
+      assert.ok(overlapping >= 3, 'pages of a task must be submitted concurrently, overlapping=' + overlapping);
+      assert.ok(maxConcurrentSubmits > 2, 'page-level concurrency increases real overlapping submits, max=' + maxConcurrentSubmits);
+      assert.ok(task.rushStatus().failed === 0, 'happy path has no failures');
+    });
+
+    await t.test('V11.7 submitConcurrency is validated and pageParallel can be turned off', async () => {
+      await task.taskLogin('tester', 'right');
+      assert.throws(() => task.rushStart({submitConcurrency: 21}), (e) => e.code === 'TASK_RUSH_INVALID_SUBMIT_CONCURRENCY');
+      takeCount = 0;
+      submitLog.length = 0;
+      submitDelayMs = 50;
+      maxConcurrentSubmits = 0;
+      const s0 = await task.rushStart({submitConcurrency: 1, pageParallel: false});
+      assert.equal(s0.submitConcurrency, 1);
+      assert.equal(s0.pageParallel, false);
+      try {
+        await waitFor(() => task.rushStatus().completed >= 2, 10000);
+        assert.ok(task.rushStatus().submitting.length <= 1, 'only one task submitted at a time');
+        assert.equal(maxConcurrentSubmits, 1, 'serial mode never overlaps submit requests');
+      } finally {
+        task.rushStop();
+        await waitFor(() => !task.rushStatus().running);
+      }
+      const byTask = new Map();
+      for (const s of submitLog) {
+        if (!byTask.has(s.taskId)) byTask.set(s.taskId, []);
+        byTask.get(s.taskId).push(s);
+      }
+      let overlapping = 0;
+      for (const recs of byTask.values()) {
+        const p1 = recs.find((r) => r.page === 1), p2 = recs.find((r) => r.page === 2);
+        if (p1 && p2 && p1.start < p2.end && p2.start < p1.end) overlapping++;
+      }
+      assert.equal(overlapping, 0, 'serial mode submits pages one after another');
     });
 
     await t.test('rush requires login and validates maxPending', async () => {
