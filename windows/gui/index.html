@@ -64,7 +64,34 @@ tbody tr:hover{background:#fafcff}
 .pager .pg.active{background:var(--brand);color:#fff}
 .pager .pg:disabled{opacity:.45;cursor:not-allowed}
 .pager .pnum{min-width:66px;width:66px;height:32px;padding:0 8px}
-@media(max-width:720px){.wrap{padding:0 12px}.card{padding:14px}th,td{padding:8px 6px;font-size:12px}}
+/* V11.9 快速操作分行 + 弹窗 */
+.oprow{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+.oprow:last-child{margin-bottom:0}
+.oprow.divided{border-top:1px dashed var(--line);padding-top:12px}
+.panel{background:#fff;border-radius:14px;width:min(960px,94%);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.28)}
+.panel h3{margin:0;padding:16px 22px;border-bottom:1px solid var(--line);font-size:16px;display:flex;align-items:center;justify-content:space-between}
+.panel .pbody{padding:18px 22px;overflow:auto;flex:1}
+.panel .pfoot{padding:12px 22px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:10px}
+.panel .close{background:transparent;color:var(--muted);font-size:22px;padding:0 6px;line-height:1}
+.psec{border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
+.psec h4{margin:0 0 10px;font-size:14px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.pbody textarea{width:100%;border:1px solid var(--line);border-radius:9px;padding:10px;font:13px/1.5 Consolas,"Courier New",monospace;resize:vertical;outline:none;color:var(--txt)}
+.pbody textarea:focus{border-color:var(--brand)}
+.pbody .tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
+.pbody .tag.ok{background:var(--okbg);color:var(--ok)}
+.pbody .tag.warn{background:#fff4e5;color:#b76a12}
+.pbody .tag.err{background:var(--dangerbg);color:var(--danger)}
+.pbody .note{background:#f6f8fd;border:1px solid var(--line);border-radius:9px;padding:10px 12px;font-size:12px;color:#586273;line-height:1.6;margin:10px 0}
+.pbody table{font-size:12px}
+.pbody th,.pbody td{padding:8px}
+.pbody pre{background:#f6f8fd;border:1px solid var(--line);border-radius:9px;padding:10px;max-height:200px;overflow:auto;font-size:12px;white-space:pre-wrap;word-break:break-all}
+.pbody .pager{margin-top:12px}
+.pbody .chk{display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer;user-select:none}
+.pbody .chk input{width:auto;height:auto;min-width:0}
+.pbody .hint{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6}
+.pbody .split{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:720px){.wrap{padding:0 12px}.card{padding:14px}th,td{padding:8px 6px;font-size:12px}.pbody .split{grid-template-columns:1fr}}
 </style></head>
 <body>
 <header>
@@ -80,21 +107,31 @@ tbody tr:hover{background:#fafcff}
 <div class="wrap">
   <div class="card">
     <h2><span class="dot"></span>快速操作</h2>
-    <div class="row">
+    <div class="oprow">
       <div class="field"><label>起始端口（固定）</label><input type="number" id="mPort" value="18081" min="1" max="65535" readonly title="起始端口固定为 18081，不可编辑"></div>
       <div class="field"><label>多开数量</label><input type="number" id="mCount" value="1" min="1" max="200"></div>
       <div class="field"><label>实例名前缀</label><input id="mPrefix" value="app" placeholder="app"></div>
       <button class="btn" id="multiBtn">＋ 多开实例</button>
-      <div class="sep"></div>
+    </div>
+    <div class="oprow divided">
       <button class="ghost" id="openAllBtn">打开全部控制台</button>
       <button class="ghost" id="startAllBtn">▶ 启动全部</button>
       <button class="ghost" id="stopAllBtn">■ 停止全部</button>
-      <div class="sep"></div>
-      <button class="ghost" id="autoStartAllBtn">▶ 开启自动循环</button>
-      <button class="ghost" id="autoStopAllBtn">■ 停止自动循环</button>
       <button class="danger" id="cleanAllBtn">清除全部数据</button>
     </div>
-    <div class="muted" style="margin-top:10px">多开会自动分配空闲端口与实例名；控制台打开即自动登录，无需输入 Token。「开启/停止自动循环」对所有运行中实例的任务平台一键生效。</div>
+    <div class="oprow">
+      <button class="ghost" id="autoStartAllBtn">▶ 开启自动循环</button>
+      <button class="ghost" id="autoStopAllBtn">■ 停止自动循环</button>
+      <button class="ghost" id="rushStartAllBtn">⚡ 开启狂抢任务</button>
+      <button class="ghost" id="rushStopAllBtn">■ 停止狂抢任务</button>
+    </div>
+    <div class="oprow">
+      <button class="ghost" id="settingsBtn">接口设置</button>
+      <button class="ghost" id="schedulerBtn">定时任务</button>
+      <button class="ghost" id="syncBtn">账号同步登录</button>
+      <button class="ghost" id="batchSchedBtn">批量查询定时任务</button>
+    </div>
+    <div class="muted" style="margin-top:10px">多开会自动分配空闲端口与实例名；控制台打开即自动登录，无需输入 Token。「开启/停止自动循环」与「开启/停止狂抢任务」对所有运行中实例一键生效；点「停止」后<b>不再领取新任务，已领取的任务全部提交完成才退出</b>。四个设置按钮打开对应弹窗，配置写入共享后对所有实例（含以后新建的）统一生效。</div>
   </div>
 
   <div class="card">
@@ -131,6 +168,12 @@ tbody tr:hover{background:#fafcff}
   <h3>关闭总控台</h3>
   <p id="exitMsg"></p>
   <div class="row"><button class="ghost" id="exitCancel">取消</button><button class="danger" id="exitOk">一键关闭全部实例</button></div>
+</div></div>
+<!-- V11.9 功能弹窗：接口设置 / 定时任务 / 账号同步登录 / 批量查询定时任务 -->
+<div class="mask" id="panelMask"><div class="panel">
+  <h3><span id="panelTitle">设置</span><button class="close" id="panelClose" title="关闭">×</button></h3>
+  <div class="pbody" id="panelBody"></div>
+  <div class="pfoot"><button class="ghost" id="panelRefresh">↻ 刷新</button><button class="btn" id="panelDone">完成</button></div>
 </div></div>
 <div class="toast" id="toast"></div>
 
@@ -310,21 +353,23 @@ $('stopAllBtn').onclick=()=>confirmBox('停止全部实例','确认停止<b>所�
   try{const d=await api('/api/stop-all',{},'POST');const s=(d.result||[]).filter(x=>x.status==='stopped').length;log('停止全部: '+s+' 个已停止','ok');toast('已停止 '+s+' 个实例','ok');await load()}catch(e){toast('失败: '+e.message,'err')}});
 $('cleanAllBtn').onclick=()=>confirmBox('清除全部数据','⚠️ 确认清除<b>所有实例</b>的数据？所有配置、Token、Cookie、任务缓存将被<b>永久删除且无法恢复</b>！',async()=>{
   try{const d=await api('/api/clean-all',{},'POST');log('清除全部: '+(d.result||[]).length+' 个实例','ok');toast('已清除全部数据','ok');await load()}catch(e){toast('失败: '+e.message,'err')}});
-// ===== 一键开启 / 停止所有实例的任务平台自动循环 =====
-async function taskAutoAll(action){
-  const label=action==='start'?'开启':'停止';
-  toast('正在'+label+'所有实例的自动循环...');
+// ===== 一键开启 / 停止所有实例的「自动循环」或「狂抢任务」=====
+async function taskEngineAll(engine,action){
+  const label=(action==='start'?'开启':'停止')+(engine==='rush'?'狂抢任务':'自动循环');
+  toast('正在'+label+'（所有实例）...');
   try{
-    const d=await api('/api/task-auto/'+action,{},'POST');const r=d.result||{};
+    const d=await api('/api/task-'+engine+'/'+action,{},'POST');const r=d.result||{};
     const bad=(r.results||[]).filter(x=>!x.ok);
-    log('自动循环'+label+'全部: 成功 '+r.success+' / '+r.total+(bad.length?'，失败 '+bad.length:''),bad.length?'err':'ok');
+    log(label+'全部: 成功 '+r.success+' / '+r.total+(bad.length?'，失败 '+bad.length:''),bad.length?'err':'ok');
     if(bad.length)log(bad.map(x=>x.instance+': '+x.message).join('\n'),'err');
-    toast('自动循环'+label+'：成功 '+r.success+' / '+r.total,bad.length?'err':'ok');
+    toast(label+'：成功 '+r.success+' / '+r.total,bad.length?'err':'ok');
     await load();
-  }catch(e){log('自动循环'+label+'失败: '+e.message,'err');toast('失败: '+e.message,'err')}
+  }catch(e){log(label+'失败: '+e.message,'err');toast('失败: '+e.message,'err')}
 }
-$('autoStartAllBtn').onclick=()=>confirmBox('开启自动循环','对所有<b>运行中</b>的实例开启任务平台自动循环（目标数量 0 = 持续循环）。各实例需先在任务平台登录，否则该实例会返回未登录错误。',()=>taskAutoAll('start'));
-$('autoStopAllBtn').onclick=()=>confirmBox('停止自动循环','对所有运行中实例发送停止指令，当前任务完成后自动退出循环。',()=>taskAutoAll('stop'));
+$('autoStartAllBtn').onclick=()=>confirmBox('开启自动循环','对所有<b>运行中</b>的实例开启任务平台自动循环（目标数量 0 = 持续循环）。各实例需先在任务平台登录，否则该实例会返回未登录错误。',()=>taskEngineAll('auto','start'));
+$('autoStopAllBtn').onclick=()=>confirmBox('停止自动循环','对所有运行中实例发送停止指令：<b>不再领取新任务</b>，已领取的任务全部提交完成后才退出。',()=>taskEngineAll('auto','stop'));
+$('rushStartAllBtn').onclick=()=>confirmBox('开启狂抢任务','对所有<b>运行中</b>的实例开启狂抢任务（领取线程 1、提交并发 5、多页并发加速、在途上限 5）。各实例需先在任务平台登录。',()=>taskEngineAll('rush','start'));
+$('rushStopAllBtn').onclick=()=>confirmBox('停止狂抢任务','对所有运行中实例发送停止指令：<b>不再抢新任务</b>，已在手的任务并发提交完成后才退出。',()=>taskEngineAll('rush','stop'));
 
 $('changeDirBtn').onclick=()=>{
   // 内置窗口：通知壳页调用 Go 绑定的目录选择；独立浏览器模式无此能力，给出提示。
@@ -378,6 +423,458 @@ $('exitOk').onclick=async()=>{
 // 内置窗口关闭按钮由 Go 拦截后，经壳页转发此消息，复用同一套退出确认。
 window.addEventListener('message',(e)=>{if(e.data?.type==='exit-request')requestExit()});
 $('exitBtn').onclick=()=>requestExit();
+// ===== V11.9 总控台功能弹窗（接口设置 / 定时任务 / 账号同步登录 / 批量查询定时任务）=====
+const G_HEADER_ALLOW=/^(accept|accept-encoding|accept-language|content-type|cookie|priority|user-agent|sec-ch-ua(?:-[a-z-]+|-wow64)?|sec-fetch-(dest|mode|site|user)|x-nstore-page-code|x-nstore-pagesession-id)$/;
+const G_REQUIRED=['cookie','user-agent','x-nstore-pagesession-id'];
+function gTokenize(text){
+  const out=[];let cur='';let quote=null;let escCh=false;
+  for(const ch of text){
+    if(escCh){cur+=ch;escCh=false;continue;}
+    if(ch==='\\'&&quote!=="'"){escCh=true;continue;}
+    if(quote){if(ch===quote)quote=null;else cur+=ch;continue;}
+    if(ch==="'"||ch==='"'){quote=ch;continue;}
+    if(/\s/.test(ch)){if(cur){out.push(cur);cur='';}continue;}
+    cur+=ch;
+  }
+  if(cur)out.push(cur);return out;
+}
+function gParseHeaders(text){
+  const trimmed=String(text||'').trim();
+  if(trimmed.startsWith('{')){
+    try{
+      const obj=JSON.parse(trimmed);
+      if(obj&&typeof obj==='object'&&!Array.isArray(obj)){
+        const raw={};for(const [k,v] of Object.entries(obj))raw[String(k).toLowerCase()]=String(v);
+        return gCleanHeaders(raw);
+      }
+    }catch{}
+  }
+  const flat=String(text||'').replace(/\\[ \t]*\r?\n[ \t]*/g,' ').replace(/\^\s*\r?\n\s*/g,' ').replace(/`\s*\r?\n\s*/g,' ').replace(/\r?\n/g,' ').trim();
+  const tokens=gTokenize(flat);const raw={};let foundFlag=false;
+  for(let i=0;i<tokens.length;i++){
+    const t=tokens[i].trim();let v=null;
+    if(t==='-H'||t==='--header'){v=tokens[++i];foundFlag=true;}
+    else if(t.startsWith('--header=')){v=t.slice(9);foundFlag=true;}
+    else if(t.startsWith('-H=')){v=t.slice(3);foundFlag=true;}
+    else if(t==='-b'||t==='--cookie'){v=tokens[++i];foundFlag=true;if(v)raw.cookie=v.trim();continue;}
+    else if(t.startsWith('--cookie=')){foundFlag=true;raw.cookie=t.slice(9).trim();continue;}
+    if(!v)continue;
+    const m=/^([^:]+):\s*(.*)$/.exec(v.trim());
+    if(m)raw[m[1].trim().toLowerCase()]=m[2].trim();
+  }
+  if(!foundFlag){
+    for(const line of String(text||'').split(/\r?\n/)){
+      const m=/^\s*([A-Za-z0-9-]+)\s*:\s*(.*?)\s*$/.exec(line);
+      if(m)raw[m[1].toLowerCase()]=m[2];
+    }
+  }
+  return gCleanHeaders(raw);
+}
+function gCleanHeaders(raw){
+  const alias={'x-shp-page-code':'x-nstore-page-code','x-shp-pagesession-id':'x-nstore-pagesession-id'};
+  for(const [a,b] of Object.entries(alias))if(raw[a]&&!raw[b])raw[b]=raw[a];
+  const headers={};for(const [k,v] of Object.entries(raw))if(G_HEADER_ALLOW.test(k))headers[k]=v;
+  return {headers,missing:G_REQUIRED.filter(k=>!headers[k]),count:Object.keys(headers).length};
+}
+function gFmtLocal(d){const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());}
+function gTodayRange(){const n=new Date();return {st:gFmtLocal(new Date(n.getFullYear(),n.getMonth(),n.getDate(),0,0,0)),et:gFmtLocal(new Date(n.getFullYear(),n.getMonth(),n.getDate(),23,59,59))};}
+function gNormalizeQueryTime(v){let s=String(v??'').trim().replace('T',' ');if(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s))s+=':00';return s;}
+function gField(id,label,val,ph){return '<div class="field"><label>'+esc(label)+'</label><input id="'+id+'" value="'+esc(val??'')+'" placeholder="'+esc(ph||'')+'"></div>';}
+function gNum(id,label,val,min,max){return '<div class="field"><label>'+esc(label)+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+esc(val??0)+'"></div>';}
+function gTag(t,cls){return '<span class="tag '+(cls||'')+'">'+esc(t)+'</span>';}
+function gInstanceTable(rows){
+  const list=rows||[];
+  if(!list.length)return '<span class="hint">暂无历史实例，请先用「多开实例」启动。</span>';
+  return '<table><thead><tr><th>实例</th><th>端口</th><th>状态</th><th>Token</th><th>数据目录</th></tr></thead><tbody>'+
+    list.map(x=>'<tr><td>'+esc(x.instance)+'</td><td class="mono">'+x.port+'</td><td>'+(x.running?gTag('运行中','ok'):gTag('已停止'))+'</td><td>'+(x.hasToken?gTag('可读','ok'):gTag('不可读','warn'))+'</td><td class="muted">'+esc(x.dataRoot||'-')+'</td></tr>').join('')+'</tbody></table>';
+}
+async function gFileB64(f){return await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]||'');r.onerror=()=>reject(new Error('文件读取失败'));r.readAsDataURL(f);});}
+let panelName='',panelCfg=null;
+const P={accounts:[],msPage:1,msPageSize:10,results:null,schedules:[],draft:null};
+async function getCfg(){return await api('/api/console/config')}
+async function proxy(method,path,body){
+  const d=await api('/api/console/proxy',{method,path,body});
+  const r=d.result||{};if(!r.ok)throw new Error(r.error||'实例代理请求失败');return r.data||{};
+}
+const PANELS={
+  settings:{title:'接口设置 · 所有实例统一',render:renderSettingsPanel},
+  scheduler:{title:'定时任务 · 自动循环 / 狂抢任务',render:renderSchedulerPanel},
+  sync:{title:'账号同步登录',render:renderSyncPanel},
+  batch:{title:'批量查询定时任务（可定多个）',render:renderBatchPanel},
+};
+async function openPanel(name){
+  const p=PANELS[name];if(!p)return;
+  try{
+    panelCfg=await getCfg();panelName=name;
+    $('panelTitle').textContent=p.title;
+    $('panelBody').innerHTML='<span class="hint">加载中...</span>';
+    $('panelMask').classList.add('show');
+    await p.render(panelCfg);
+  }catch(e){toast('打开失败: '+e.message,'err');log('打开设置弹窗失败: '+e.message,'err')}
+}
+function closePanel(){$('panelMask').classList.remove('show');panelName='';}
+$('panelClose').onclick=closePanel;
+$('panelDone').onclick=closePanel;
+$('panelRefresh').onclick=()=>{if(panelName)openPanel(panelName)};
+$('panelMask').onclick=(e)=>{if(e.target===$('panelMask'))closePanel()};
+$('settingsBtn').onclick=()=>openPanel('settings');
+$('schedulerBtn').onclick=()=>openPanel('scheduler');
+$('syncBtn').onclick=()=>openPanel('sync');
+$('batchSchedBtn').onclick=()=>openPanel('batch');
+
+// ---- 弹窗 1：接口设置（实例控制台「接口设置」全部功能）----
+function gSharedBlock(c){
+  const cfg=c.sharedConfig;
+  return '<div class="psec"><h4>一键同步配置到所有实例</h4>'+
+    '<div class="note">把<b>接口设置 + 定时任务 + 批量查询定时任务 + 请求头</b>作为统一配置写入共享，所有实例（含以后新建的）立即生效；管理员 Token 保持各实例独立，不会覆盖。</div>'+
+    '<div class="row"><button class="btn" id="gSyncNow">同步配置 → 全部实例</button>'+
+    '<button class="btn ghost" id="gClearCfg" '+(c.sharedEnabled?'':'disabled')+'>清除共享配置（恢复各实例独立）</button><span class="hint" id="gSyncHint"></span></div>'+
+    '<div style="margin-top:12px">'+gTag(c.sharedEnabled?'已启用共享配置':'未启用共享配置（各实例独立）',c.sharedEnabled?'ok':'warn')+
+    (cfg&&cfg.sourceInstance?' <span class="hint">最后配置来源：'+esc(cfg.sourceInstance)+' · '+esc(String(cfg.updatedAt||'').slice(0,19).replace('T',' '))+'</span>':'')+'</div>'+
+    (cfg?'<pre>'+esc(JSON.stringify(cfg,null,2))+'</pre>':'<div class="hint">在弹窗里配置好后保存，即自动写入共享配置。</div>')+'</div>';
+}
+function gBindShared(){
+  const sync=$('gSyncNow');if(sync)sync.onclick=async()=>{
+    try{const d=await api('/api/console/sync-now',{},'POST');
+      $('gSyncHint').innerHTML=gTag(d.proxied?'已同步（来源 '+(d.instance||'实例')+'）':'已写入共享配置','ok');
+      toast('已同步到所有实例','ok');log('总控台同步配置到全部实例','ok');
+      if(panelName)openPanel(panelName);
+    }catch(e){$('gSyncHint').innerHTML=gTag(e.message,'err');toast('同步失败: '+e.message,'err');}
+  };
+  const clear=$('gClearCfg');if(clear)clear.onclick=()=>confirmBox('清除共享配置','确认清除共享配置？所有实例将恢复使用自己的本地配置。',async()=>{
+    try{await api('/api/console/shared-config/clear',{},'POST');toast('已清除共享配置','ok');if(panelName)openPanel(panelName);}
+    catch(e){toast('清除失败: '+e.message,'err');}
+  });
+}
+async function renderSettingsPanel(c){
+  const sh=c.sharedHeaders||{},s=c.settings||{};
+  $('panelBody').innerHTML=
+    '<div class="psec"><h4>全局共享请求头（多开统一） <span id="gShState">'+gTag(sh.enabled?'已启用共享 · 所有实例统一':'未启用 · 各实例使用自己的请求头',sh.enabled?'ok':'')+'</span></h4>'+
+    '<div class="note">从本地文件一键导入，<b>所有实例（含以后新建的）立即统一生效</b>。支持 cURL 命令、JSON 对象、多行 Key: Value 三种格式（.txt/.json/.curl 均可）。共享启用时优先于各实例自己的请求头。</div>'+
+    '<div class="row"><div style="flex:1;min-width:240px"><label>选择本地文件（选中即解析并应用）</label><input id="gShFile" type="file" accept=".txt,.json,.curl,.log,text/plain,application/json"></div></div>'+
+    '<label style="display:block;margin-top:12px">共享请求头内容（JSON，可直接编辑后点「应用到所有实例」）</label>'+
+    '<textarea id="gShText" rows="7" placeholder=\'{"cookie":"...","user-agent":"..."}\'>'+esc(JSON.stringify(sh.headers||{},null,2))+'</textarea>'+
+    '<div class="hint" id="gShHint">'+(sh.enabled?'当前共享 '+Object.keys(sh.headers||{}).length+' 个字段':'尚未配置共享请求头')+'</div>'+
+    '<div class="row" style="margin-top:12px"><button class="btn" id="gShApply">应用到所有实例</button>'+
+    '<button class="btn ghost" id="gShClear" '+(sh.enabled?'':'disabled')+'>清除共享（恢复各实例独立）</button></div></div>'+
+    gSharedBlock(c)+
+    '<div class="psec"><h4>请求头解析与接口参数</h4>'+
+    '<label>从浏览器快速粘贴（DevTools → 右键请求 → Copy as cURL）</label>'+
+    '<textarea id="gCurl" rows="3" placeholder="curl \'https://search.shopping.naver.com/...\' -H \'cookie: ...\'"></textarea>'+
+    '<div class="row" style="margin-top:8px"><button class="btn ghost" id="gParse">解析并填入共享请求头</button><span class="hint" id="gParseHint">也支持直接粘贴多行 Key: Value；自动过滤无效字段并转成小写键名</span></div>'+
+    '<div class="pgrid" style="margin-top:14px">'+
+      gField('gProxy','代理（可选）',s.proxy,'http://127.0.0.1:7890')+
+      gNum('gCache','缓存分钟',s.cacheMinutes,0,10080)+gNum('gRate','每分钟限流',s.rateLimit,1,10000)+gNum('gMaxPages','最大页数',s.maxPages,1,100)+
+    '</div>'+
+    '<label class="chk" style="margin-top:14px"><input type="checkbox" id="gDemo" '+(s.demo?'checked':'')+'> 演示数据模式（未配置会话时也能调试接口，返回标记为 demo 的示例数据）</label>'+
+    '<div class="row" style="margin-top:14px"><button class="btn" id="gSaveSettings">保存接口参数（应用到所有实例）</button><span class="hint" id="gSaveHint"></span></div></div>'+
+    '<div class="psec"><h4>已启动的实例</h4><div id="gInst">'+gInstanceTable(c.instances)+'</div></div>';
+  gBindShared();
+  const apply=async()=>{
+    let headers;try{headers=JSON.parse($('gShText').value||'{}');}catch{toast('共享请求头不是合法 JSON','err');return;}
+    if(!headers||typeof headers!=='object'||Array.isArray(headers)){toast('共享请求头必须是 JSON 对象','err');return;}
+    try{
+      const r=await api('/api/console/shared-headers',{headers},'POST');
+      const cnt=Object.keys(r.headers||headers).length;
+      $('gShState').innerHTML=gTag('已启用共享 · 所有实例统一','ok');$('gShClear').disabled=false;
+      $('gShHint').textContent='已应用到所有实例（'+cnt+' 个字段）';
+      toast(cnt?'已应用到所有实例（'+cnt+' 个字段）':'已保存空共享头','ok');log('总控台写入共享请求头 '+cnt+' 字段','ok');
+    }catch(e){toast(e.message,'err');}
+  };
+  $('gShApply').onclick=apply;
+  $('gShClear').onclick=async()=>{try{await api('/api/console/shared-headers/clear',{},'POST');openPanel('settings');toast('已清除共享请求头','ok');}catch(e){toast(e.message,'err');}};
+  $('gShFile').onchange=async()=>{
+    const f=$('gShFile').files[0];if(!f)return;
+    try{const r=gParseHeaders(await f.text());
+      if(!r.count){toast('未从文件识别到请求头，请检查内容','err');return;}
+      $('gShText').value=JSON.stringify(r.headers,null,2);await apply();
+      $('gShHint').textContent=r.missing.length?'已导入 '+r.count+' 个字段，缺少：'+r.missing.join(', '):'已导入并应用 '+r.count+' 个字段，三个必需字段齐全';
+    }catch(e){toast('读取文件失败: '+e.message,'err');}
+  };
+  $('gParse').onclick=()=>{
+    const r=gParseHeaders($('gCurl').value.trim());
+    if(!r.count){toast('没有识别到请求头，请检查粘贴内容','err');return;}
+    $('gShText').value=JSON.stringify(r.headers,null,2);
+    $('gParseHint').textContent=r.missing.length?'已填入 '+r.count+' 个字段，缺少：'+r.missing.join(', ')+'，还需点「应用到所有实例」':'已填入 '+r.count+' 个字段，三个必需字段齐全，点「应用到所有实例」生效';
+    toast('已解析并填入共享请求头','ok');
+  };
+  $('gSaveSettings').onclick=async()=>{
+    try{
+      await api('/api/console/settings',{settings:{proxy:$('gProxy').value.trim(),cacheMinutes:Number($('gCache').value),rateLimit:Number($('gRate').value),maxPages:Number($('gMaxPages').value),demo:$('gDemo').checked}},'POST');
+      $('gSaveHint').innerHTML=gTag('已保存并应用到所有实例','ok');toast('接口参数已保存','ok');log('总控台保存接口参数（全部实例生效）','ok');
+    }catch(e){$('gSaveHint').innerHTML=gTag(e.message,'err');toast('保存失败: '+e.message,'err');}
+  };
+}
+// ---- 弹窗 2：定时任务（自动循环 / 狂抢任务 勾选二选一）----
+async function renderSchedulerPanel(c){
+  const s=c.scheduler||{},mode=s.mode||'auto';
+  $('panelBody').innerHTML=
+    '<div class="psec"><h4>定时任务（由各实例服务进程自动执行，控制台关闭也生效）</h4>'+
+    '<label class="chk"><input type="checkbox" id="scEnabled" '+(s.enabled?'checked':'')+'> 启用定时任务</label>'+
+    '<div class="hint" style="margin-top:10px">控制对象（勾选其一，二选一）：</div>'+
+    '<div class="row" style="margin-top:6px">'+
+      '<label class="chk"><input type="checkbox" id="scModeAuto" '+(mode==='auto'?'checked':'')+'> 启动自动循环</label>'+
+      '<label class="chk"><input type="checkbox" id="scModeRush" '+(mode==='rush'?'checked':'')+'> 狂抢任务</label>'+
+    '</div>'+
+    '<div class="pgrid" style="margin-top:14px">'+
+      '<div class="field"><label>启动时间（年月日时分）</label><input id="scStart" type="datetime-local" step="60" value="'+esc(s.startTime||'')+'"></div>'+
+      '<div class="field"><label>停止时间（年月日时分）</label><input id="scStop" type="datetime-local" step="60" value="'+esc(s.stopTime||'')+'"></div>'+
+      gNum('scTarget','目标数量（0=无限）',s.target,0,100000)+gNum('scInterval','任务间隔（毫秒）',s.intervalMs,0,600000)+
+    '</div>'+
+    '<div class="note">到达「启动时间」自动开启所选引擎（使用上面的目标数量/间隔）；到达「停止时间」发出停止指令，<b>到停止时间就不能继续领取任务，先将已领取的任务提交完后再停止</b>。每组配置只触发一次，修改时间或参数重新保存即可再次定时。配置写入共享，所有实例统一生效；到点若任务平台未登录会记录跳过日志。</div>'+
+    '<div class="row"><button class="btn" id="scSave">保存设置</button><button class="btn ghost" id="scSync">同步配置 → 全部实例</button><span class="hint" id="scHint"></span></div></div>'+
+    '<div class="psec"><h4>运行状态与调度日志</h4><div id="scStatus"><span class="hint">加载中...</span></div></div>';
+  $('scModeAuto').onchange=()=>{$('scModeRush').checked=!$('scModeAuto').checked;};
+  $('scModeRush').onchange=()=>{$('scModeAuto').checked=!$('scModeRush').checked;};
+  $('scSave').onclick=async()=>{
+    let start=$('scStart').value.slice(0,16),stop=$('scStop').value.slice(0,16);
+    if(!start||!stop){toast('请选择启动和停止时间','err');return;}
+    if(start===stop){toast('启动和停止时间不能相同','err');return;}
+    if(stop<start){toast('停止时间不能早于启动时间','err');return;}
+    const scheduler={enabled:$('scEnabled').checked,startTime:start,stopTime:stop,
+      target:Number($('scTarget').value)||0,intervalMs:Number($('scInterval').value)||0,
+      mode:$('scModeRush').checked?'rush':'auto'};
+    try{
+      await api('/api/console/scheduler',{scheduler},'POST');
+      $('scHint').innerHTML=gTag('已保存，所有实例统一生效','ok');
+      toast('定时任务已保存','ok');log('总控台保存定时任务：'+scheduler.mode+' '+start+' ~ '+stop,'ok');
+      await gLoadSchedulerStatus();
+    }catch(e){$('scHint').innerHTML=gTag(e.message,'err');toast('保存失败: '+e.message,'err');}
+  };
+  $('scSync').onclick=async()=>{try{await api('/api/console/sync-now',{},'POST');toast('已同步到所有实例','ok');}catch(e){toast(e.message,'err');}};
+  await gLoadSchedulerStatus();
+}
+async function gLoadSchedulerStatus(){
+  const box=$('scStatus');if(!box)return;
+  try{
+    const d=await proxy('GET','/api/scheduler');
+    const s=d.status||{},cfg=d.config||{};
+    const logs=(s.logs||[]).slice(0,30).map(l=>'<tr><td class="mono">'+esc(l.time)+'</td><td>'+esc(l.msg)+'</td></tr>').join('');
+    box.innerHTML='<div class="row" style="gap:10px">'+gTag(s.enabled?'已启用':'未启用',s.enabled?'ok':'')+
+      gTag('控制对象：'+(cfg.mode==='rush'?'狂抢任务':'自动循环'),'ok')+
+      gTag(s.inWindow?'运行窗口内':'窗口外')+gTag(s.running?'进行中':'未运行',s.running?'ok':'')+
+      '<span class="hint">当前 '+esc(s.now||'-')+'</span></div>'+
+      '<div class="hint">当前配置已触发：启动 '+(s.fired?.start?'是':'否')+' / 停止 '+(s.fired?.stop?'是':'否')+(s.lastAction?' · 上次动作：'+esc(s.lastAction.type)+' '+esc(s.lastAction.at):'')+'</div>'+
+      (logs?'<table><thead><tr><th style="width:90px">时间</th><th>内容</th></tr></thead><tbody>'+logs+'</tbody></table>':'<span class="hint">暂无调度日志</span>');
+  }catch(e){box.innerHTML='<span class="hint">状态读取失败（需有运行中的实例）：'+esc(e.message)+'</span>';}
+}
+
+// ---- 弹窗 3：账号同步登录（实例控制台「多实例同步」全部功能）----
+function gMsTargets(){return (panelCfg?.instances||[]).filter(x=>x.running&&x.hasToken);}
+function gMsPagerNums(pages){const win=2,list=[];for(let i=1;i<=pages;i++)if(i===1||i===pages||Math.abs(i-P.msPage)<=win)list.push(i);return list;}
+function gMsMappingHtml(){
+  const targets=gMsTargets(),accounts=P.accounts;
+  if(!targets.length)return '<span class="hint">没有「运行中且可读取 Token」的实例，请先用总控台启动实例。</span>';
+  if(!accounts.length)return '<span class="hint">请先选择账号表格（xlsx），这里会分页显示账号与实例的对应关系。</span>';
+  const paired=Math.min(targets.length,accounts.length);
+  const pages=Math.max(1,Math.ceil(accounts.length/P.msPageSize));
+  if(P.msPage>pages)P.msPage=pages;
+  const start=(P.msPage-1)*P.msPageSize,view=accounts.slice(start,start+P.msPageSize);
+  const rows=view.map((acc,i)=>{
+    const idx=start+i,it=idx<paired?targets[idx]:null;
+    return '<tr><td>'+(idx+1)+'</td><td class="mono">'+esc(acc.user)+'</td><td class="mono">'+esc('•'.repeat(Math.min(8,String(acc.pwd).length)))+'</td>'+
+      '<td>'+esc(acc.owner||'-')+'</td><td>'+(it?esc(it.instance)+' <span class="hint">('+it.port+')</span>':gTag('未分配','warn'))+'</td>'+
+      '<td>'+(it?gTag('将登录','ok'):'<span class="hint">不登录</span>')+'</td></tr>';
+  }).join('');
+  let h='<div class="hint">已导入账号 '+accounts.length+' 个 · 可登录实例 '+targets.length+' 个 · 一一对应登录 '+paired+' 个</div>';
+  if(targets.length>accounts.length)h+='<div class="note">账号比实例少：仅前 '+paired+' 个实例登录，剩余 <b>'+(targets.length-paired)+'</b> 个实例<b>不登录</b>，不会重复登录同一账号。</div>';
+  if(accounts.length>targets.length)h+='<div class="note">账号比实例多：前 '+paired+' 个账号分配给实例，其余账号暂不使用。</div>';
+  h+='<div class="row" style="margin-bottom:8px"><label style="margin:0" class="hint">每页显示</label><select id="msPageSize" style="width:120px;height:32px">'+
+    [10,20,50,100].map(n=>'<option value="'+n+'" '+(P.msPageSize===n?'selected':'')+'>'+n+' 条</option>').join('')+'</select></div>';
+  h+='<table><thead><tr><th>#</th><th>账号</th><th>密码</th><th>使用人员</th><th>分配实例</th><th>登录</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  h+='<div class="pager"><span class="pinfo">第 '+P.msPage+' / '+pages+' 页 · 显示 '+(start+1)+'-'+(start+view.length)+' 条 · 共 '+accounts.length+' 条</span>';
+  h+='<button class="pg" data-mpg="prev" '+(P.msPage<=1?'disabled':'')+'>上一页</button>';
+  let last=0;for(const i of gMsPagerNums(pages)){if(last&&i-last>1)h+='<span class="hint">…</span>';h+='<button class="pg '+(i===P.msPage?'active':'')+'" data-mpg="num" data-n="'+i+'">'+i+'</button>';last=i;}
+  h+='<button class="pg" data-mpg="next" '+(P.msPage>=pages?'disabled':'')+'>下一页</button>';
+  h+='<span class="hint">跳至</span><input class="pnum" type="number" id="msPageJump" min="1" max="'+pages+'" value="'+P.msPage+'"><button class="pg" data-mpg="jump">跳转</button></div>';
+  return h;
+}
+function gMsResultHtml(){
+  const r=P.results;if(!r)return '';
+  const rows=(r.results||[]).map(x=>'<tr><td>'+esc(x.instance)+'</td><td>'+x.port+'</td><td class="mono">'+esc(x.user)+'</td><td>'+(x.ok?gTag('成功','ok'):gTag('失败','err'))+'</td><td>'+esc(x.message)+'</td></tr>').join('');
+  return '<div class="row" style="margin-bottom:8px">'+gTag('成功 '+r.success+' / '+r.total,r.failed?'warn':'ok')+
+    (r.skipped?gTag(r.skipped+' 个实例账号不足，未登录','warn'):'')+'</div>'+
+    '<table><thead><tr><th>实例</th><th>端口</th><th>账号</th><th>结果</th><th>说明</th></tr></thead><tbody>'+rows+'</tbody></table>';
+}
+async function renderSyncPanel(c){
+  $('panelBody').innerHTML=
+    gSharedBlock(c)+
+    '<div class="psec"><h4>导入 xlsx 账号 → 一键登录所有实例的任务平台</h4>'+
+    '<div class="row"><div style="flex:1;min-width:240px"><label>账号表格（xlsx，含「账号」「密码」列，选中即解析）</label><input id="msFile" type="file" accept=".xlsx,.xls"></div></div>'+
+    '<div class="hint" id="msImportInfo">账号按顺序<b>一一对应</b>分配给运行中的实例；账号不足时只登录前 N 个实例，<b>不会重复登录同一账号</b>。导入的账号可分页查看。每个实例用自己的 Token 登录，登录态只留在该实例进程内。</div>'+
+    '<div id="msMapping" style="margin-top:12px">'+gMsMappingHtml()+'</div>'+
+    '<div class="row" style="margin-top:12px"><button class="btn" id="msLoginBtn" '+(P.accounts.length&&gMsTargets().length?'':'disabled')+'>一键登录所有实例</button><button class="btn ghost" id="msRefreshBtn">刷新实例列表</button></div>'+
+    '<div id="msResult" style="margin-top:12px">'+gMsResultHtml()+'</div></div>'+
+    '<div class="psec"><h4>已启动的实例</h4>'+gInstanceTable(c.instances)+'</div>';
+  gBindShared();
+  $('msMapping').addEventListener('click',(e)=>{
+    const b=e.target.closest('button[data-mpg]');if(!b||b.disabled)return;
+    const pages=Math.max(1,Math.ceil(P.accounts.length/P.msPageSize));const kind=b.dataset.mpg;
+    if(kind==='prev')P.msPage=Math.max(1,P.msPage-1);
+    else if(kind==='next')P.msPage=Math.min(pages,P.msPage+1);
+    else if(kind==='num')P.msPage=Number(b.dataset.n)||1;
+    else if(kind==='jump'){const n=Number($('msPageJump')?.value);if(!Number.isInteger(n)||n<1||n>pages){toast('请输入 1-'+pages+' 之间的页码','err');return}P.msPage=n;}
+    $('msMapping').innerHTML=gMsMappingHtml();
+  });
+  $('msMapping').addEventListener('change',(e)=>{if(e.target.id==='msPageSize'){P.msPageSize=Number(e.target.value)||10;P.msPage=1;$('msMapping').innerHTML=gMsMappingHtml();}});
+  $('msMapping').addEventListener('keydown',(e)=>{if(e.key==='Enter'&&e.target.id==='msPageJump')$('msMapping').querySelector('button[data-mpg="jump"]')?.click();});
+  $('msFile').onchange=async()=>{
+    const f=$('msFile').files[0];if(!f)return;
+    $('msImportInfo').innerHTML='<span class="hint">正在解析 '+esc(f.name)+' ...</span>';
+    try{
+      const d=await proxy('POST','/api/batch/parse',{file:await gFileB64(f)});
+      P.accounts=d.accounts||[];P.results=null;P.msPage=1;
+      $('msImportInfo').innerHTML=gTag('已导入 '+P.accounts.length+' 个账号','ok')+' <span class="hint">（工作表：'+esc(d.sheet||'-')+'）</span>';
+      $('msMapping').innerHTML=gMsMappingHtml();$('msResult').innerHTML='';
+      $('msLoginBtn').disabled=!P.accounts.length||!gMsTargets().length;
+      toast('已导入 '+P.accounts.length+' 个账号','ok');
+    }catch(e){$('msImportInfo').innerHTML=gTag('导入失败：'+e.message,'err');toast('导入失败: '+e.message,'err');}
+  };
+  $('msLoginBtn').onclick=async()=>{
+    if(!P.accounts.length||!gMsTargets().length){toast('请先导入账号并确认有运行中的实例','err');return;}
+    const btn=$('msLoginBtn');btn.disabled=true;btn.textContent='登录中...';
+    $('msResult').innerHTML='<span class="hint">正在逐实例登录，请稍候...</span>';
+    try{
+      const r=await proxy('POST','/api/task/login-all',{accounts:P.accounts});
+      P.results=r;$('msResult').innerHTML=gMsResultHtml();
+      toast('登录完成：成功 '+r.success+' / '+r.total,'ok');log('总控台一键登录全部实例：'+r.success+'/'+r.total,'ok');
+    }catch(e){$('msResult').innerHTML=gTag(e.message,'err');toast('登录失败: '+e.message,'err');}
+    finally{btn.disabled=false;btn.textContent='一键登录所有实例';}
+  };
+  $('msRefreshBtn').onclick=()=>{openPanel('sync');toast('实例列表已刷新');};
+}
+// ---- 弹窗 4：批量查询定时任务（可定多个）----
+const G_RANGE_OPTS=[['today','今天 00:00:00 ~ 23:59:59'],['yesterday','昨天 全天'],['month','本月 1 日 ~ 月末'],['last7','最近 7 天'],['custom','自定义固定时间']];
+function gBpListHtml(){
+  const list=P.schedules;
+  if(!list.length)return '<span class="hint">暂无定时任务，点「＋ 新增任务」创建（可创建多个不同时间/账号/导出路径的任务）。</span>';
+  return '<table><thead><tr><th>#</th><th>每天时间</th><th>查询范围</th><th>账号</th><th>导出路径</th><th>执行实例</th><th>状态</th><th style="min-width:210px">操作</th></tr></thead><tbody>'+
+    list.map((s,i)=>'<tr><td>'+(i+1)+'</td><td class="mono">'+esc(s.time||'-')+'</td><td>'+esc((G_RANGE_OPTS.find(x=>x[0]===s.rangeMode)||['','-'])[1])+'</td>'+
+      '<td>'+(s.accounts||[]).length+' 个</td><td class="muted">'+esc(s.exportPath||'-')+'</td><td>'+esc(s.runner||'未指定')+'</td>'+
+      '<td>'+(s.enabled?gTag('已启用','ok'):gTag('已停用'))+'</td>'+
+      '<td><div class="op"><button class="mini ghost" data-bp="edit" data-id="'+esc(s.id)+'">编辑</button>'+
+      '<button class="mini ghost" data-bp="run" data-id="'+esc(s.id)+'">立即执行</button>'+
+      '<button class="mini danger" data-bp="del" data-id="'+esc(s.id)+'">删除</button></div></td></tr>').join('')+'</tbody></table>';
+}
+function gBpEditHtml(d,c){
+  const def=gTodayRange();
+  const st=(d.st||'').replace(' ','T')||def.st,et=(d.et||'').replace(' ','T')||def.et;
+  const runners=(c.instances||[]).filter(x=>x.running&&x.hasToken);
+  const custom=d.rangeMode==='custom';
+  return '<div class="row" style="margin-bottom:12px"><label class="chk"><input type="checkbox" id="bpEnabled" '+(d.enabled?'checked':'')+'> 启用此任务</label>'+gTag('任务 '+esc(d.id||'新任务'),'ok')+'</div>'+
+    '<div class="pgrid">'+
+      '<div class="field"><label>每天执行时间</label><input id="bpTime" type="time" value="'+esc(d.time||'09:00')+'"></div>'+
+      '<div class="field"><label>查询时间范围</label><select id="bpRange">'+G_RANGE_OPTS.map(([v,l])=>'<option value="'+v+'" '+(d.rangeMode===v?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select></div>'+
+      '<div class="field"><label>执行实例（避免重复导出）</label><select id="bpRunner"><option value="">未指定</option>'+runners.map(x=>'<option value="'+esc(x.instance)+'" '+(d.runner===x.instance?'selected':'')+'>'+esc(x.instance)+' ('+x.port+')</option>').join('')+'</select></div>'+
+    '</div>'+
+    '<div class="pgrid" id="bpCustomRow" style="margin-top:12px;'+(custom?'':'display:none')+'">'+
+      '<div class="field"><label>自定义起始</label><input id="bpSt" type="datetime-local" step="1" value="'+esc(st)+'"></div>'+
+      '<div class="field"><label>自定义结束</label><input id="bpEt" type="datetime-local" step="1" value="'+esc(et)+'"></div>'+
+      '<div class="field" style="display:flex;align-items:flex-end"><button class="btn ghost" id="bpTodayBtn">默认今天</button></div>'+
+    '</div>'+
+    '<div class="hint" id="bpCustomHint" style="'+(custom?'':'display:none')+'">自定义固定时间默认「今天 00:00:00 ~ 23:59:59」，保存后每天按此固定范围查询。</div>'+
+    '<div style="margin-top:12px"><label>导出本地路径（运行本服务的电脑）</label><input id="bpPath" style="width:100%" value="'+esc(d.exportPath||'')+'" placeholder="C:\\导出\\账号统计.xlsx 或 C:\\导出目录"></div>'+
+    '<div class="hint">文件名按「开始时间_至_结束时间_总已完成N.xlsx」生成，每天一份不覆盖历史。填 .xlsx 文件时取其所在目录。</div>'+
+    '<div class="row" style="margin-top:12px"><div style="flex:1;min-width:240px"><label>账号表格（xlsx，含账号/密码列，可选「使用人员」，选中即解析）</label><input id="bpFile" type="file" accept=".xlsx,.xls"></div></div>'+
+    '<div class="hint" id="bpAccInfo">已保存 '+(d.accounts||[]).length+' 个账号'+((d.accounts||[]).length?'：'+esc(d.accounts.map(a=>a.user+(a.owner?'（'+a.owner+'）':'')).join(', ')):'')+'</div>'+
+    '<div class="row" style="margin-top:14px"><button class="btn" id="bpSaveTask">保存任务</button><button class="btn ghost" id="bpCancel">取消编辑</button><span class="hint" id="bpEditHint"></span></div>';
+}
+function gBpPaintList(){const box=$('bpList');if(box)box.innerHTML=gBpListHtml();}
+function gBpPaintEdit(){
+  const box=$('bpEdit');if(!box)return;
+  if(!P.draft){box.innerHTML='<span class="hint">点上方「＋ 新增任务」或列表里的「编辑」开始编辑。</span>';return;}
+  box.innerHTML=gBpEditHtml(P.draft,panelCfg||{instances:[]});
+  $('bpRange').onchange=()=>{const custom=$('bpRange').value==='custom';$('bpCustomRow').style.display=custom?'grid':'none';$('bpCustomHint').style.display=custom?'':'none';};
+  $('bpTodayBtn').onclick=()=>{const d=gTodayRange();$('bpSt').value=d.st;$('bpEt').value=d.et;toast('已恢复默认：今天全天');};
+  $('bpFile').onchange=async()=>{
+    const f=$('bpFile').files[0];if(!f)return;
+    try{
+      const r=await proxy('POST','/api/batch/parse',{file:await gFileB64(f)});
+      P.draft.accounts=r.accounts||[];
+      $('bpAccInfo').innerHTML=gTag('已解析 '+P.draft.accounts.length+' 个账号','ok')+' <span class="hint">'+esc(P.draft.accounts.map(a=>a.user+(a.owner?'（'+a.owner+'）':'')).join(', '))+'</span>';
+      toast('已解析账号，记得点「保存任务」','ok');
+    }catch(e){toast('解析失败：'+e.message,'err');}
+  };
+  $('bpCancel').onclick=()=>{P.draft=null;gBpPaintEdit();};
+  $('bpSaveTask').onclick=async()=>{
+    const range=$('bpRange').value;
+    const runners=(panelCfg?.instances||[]).filter(x=>x.running&&x.hasToken);
+    const task={
+      id:P.draft.id,enabled:$('bpEnabled').checked,time:$('bpTime').value||'09:00',rangeMode:range,
+      st:range==='custom'?gNormalizeQueryTime($('bpSt').value):'',et:range==='custom'?gNormalizeQueryTime($('bpEt').value):'',
+      exportPath:$('bpPath').value.trim(),
+      accounts:(P.draft.accounts||[]).slice(),
+      runner:$('bpRunner').value||(runners[0]?.instance||''),
+    };
+    const idx=P.schedules.findIndex(x=>x.id===task.id);
+    if(idx>=0)P.schedules[idx]=task;else P.schedules.push(task);
+    try{
+      await gBpSaveAll();P.draft=null;gBpPaintEdit();
+      toast('定时任务已保存（共 '+P.schedules.length+' 个）','ok');
+    }catch(e){$('bpEditHint').innerHTML=gTag(e.message,'err');toast('保存失败: '+e.message,'err');}
+  };
+}
+async function gBpSaveAll(){
+  const r=await api('/api/console/schedules',{schedules:P.schedules},'POST');
+  if(r.schedules&&r.schedules.length)P.schedules=r.schedules;
+  gBpPaintList();log('总控台保存批量查询定时任务：'+P.schedules.length+' 个','ok');
+  return r;
+}
+async function gLoadBpStatus(){
+  const box=$('bpStatus');if(!box)return;
+  try{
+    const d=await proxy('GET','/api/batch-scheduler');
+    const s=d.status||{};
+    const logs=(s.logs||[]).slice(0,30).map(l=>'<tr><td class="mono">'+esc(l.time)+'</td><td>'+esc(l.msg)+'</td></tr>').join('');
+    box.innerHTML='<div class="row" style="gap:10px">'+gTag(s.enabled?'已启用':'未启用',s.enabled?'ok':'')+
+      gTag('执行实例：'+esc(s.runner||s.instance||'-'))+'<span class="hint">当前 '+esc(s.now||'-')+' · 任务数 '+((s.schedules||[]).length)+'</span></div>'+
+      (s.lastRun?'<div class="hint">上次导出：'+esc(s.lastRun.file)+' · '+s.lastRun.success+'/'+s.lastRun.total+' 成功</div>':'')+
+      (logs?'<table><thead><tr><th style="width:90px">时间</th><th>内容</th></tr></thead><tbody>'+logs+'</tbody></table>':'<span class="hint">暂无执行日志</span>');
+  }catch(e){box.innerHTML='<span class="hint">状态读取失败（需有运行中的实例）：'+esc(e.message)+'</span>';}
+}
+async function renderBatchPanel(c){
+  P.schedules=(c.schedules||[]).slice();P.draft=null;
+  $('panelBody').innerHTML=
+    '<div class="psec"><h4>定时任务列表（可定多个）</h4>'+
+    '<div class="row"><button class="btn" id="bpAdd">＋ 新增任务</button><span class="hint">每天到点由指定执行实例批量登录查询并导出 xlsx；可保存多个不同时间、账号、路径的任务。</span></div>'+
+    '<div id="bpList" style="margin-top:12px"></div></div>'+
+    '<div class="psec"><h4>任务编辑</h4><div id="bpEdit"></div></div>'+
+    '<div class="psec"><h4>运行状态与执行日志</h4><div id="bpStatus"><span class="hint">加载中...</span></div></div>';
+  gBpPaintList();gBpPaintEdit();
+  $('bpAdd').onclick=()=>{
+    const runners=(c.instances||[]).filter(x=>x.running&&x.hasToken);
+    const d=gTodayRange();
+    P.draft={id:'bs-'+Date.now().toString(36),enabled:true,time:'09:00',rangeMode:'today',
+      st:'',et:'',exportPath:'',accounts:[],runner:runners[0]?.instance||''};
+    gBpPaintEdit();toast('已创建草稿，编辑后点「保存任务」');
+  };
+  $('bpList').addEventListener('click',async(e)=>{
+    const b=e.target.closest('button[data-bp]');if(!b)return;
+    const id=b.dataset.id,kind=b.dataset.bp;
+    if(kind==='edit'){const s=P.schedules.find(x=>x.id===id);if(s){P.draft={...s,accounts:(s.accounts||[]).slice()};gBpPaintEdit();}return;}
+    if(kind==='del'){
+      confirmBox('删除定时任务','确认删除该批量查询定时任务？',async()=>{
+        P.schedules=P.schedules.filter(x=>x.id!==id);
+        try{await gBpSaveAll();if(P.draft&&P.draft.id===id){P.draft=null;gBpPaintEdit();}toast('已删除','ok');}
+        catch(err){toast('删除失败: '+err.message,'err');}
+      });return;
+    }
+    if(kind==='run'){
+      const s=P.schedules.find(x=>x.id===id);if(!s)return;
+      b.disabled=true;b.textContent='执行中...';
+      try{
+        await gBpSaveAll();
+        const r=await proxy('POST','/api/batch-schedulers/run',{id});
+        toast('已导出：'+(r.result?.file||'完成'),'ok');log('批量查询定时任务立即执行：'+id,'ok');
+        await gLoadBpStatus();
+      }catch(err){toast('执行失败: '+err.message,'err');}
+      finally{b.disabled=false;b.textContent='立即执行';}
+    }
+  });
+  await gLoadBpStatus();
+}
+
+
 setInterval(()=>{if($('autoRefresh').checked)load()},3000);
 log('总控台已就绪');load();
 </script>

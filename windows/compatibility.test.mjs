@@ -55,9 +55,9 @@ test('GUI inline script has valid syntax', () => {
 test('V11.5 fixes: sorting, custom-time default, account paging/no-reuse, auto-loop', () => {
   const gui = read('windows/gui/index.html');
   assert(gui.includes('id="fSort"') && gui.includes('naturalCmp'), 'instance list sorts by numeric order');
-  assert(gui.includes('id="autoStartAllBtn"') && gui.includes('/api/task-auto/'), 'one-click auto-loop buttons');
+  assert(gui.includes('id="autoStartAllBtn"') && gui.includes('id="rushStartAllBtn"'), 'one-click auto-loop and rush buttons');
   const gs = read('windows/gui-server.mjs');
-  assert(gs.includes("path === '/api/task-auto/start'") && gs.includes('taskAutoAll'), 'GUI orchestrates auto-loop');
+  assert(gs.includes("path === '/api/task-auto/start'") && gs.includes('taskEngineAll'), 'GUI orchestrates auto-loop');
   const html = read('naver-api/console/index.html');
   assert(html.includes('defaultCustomRange') && html.includes('id="bsTodayBtn"'), 'custom fixed time has a default');
   assert(html.includes('id="msPageSize"') && html.includes('data-mpg="jump"'), 'imported accounts are paginated');
@@ -111,4 +111,48 @@ test('V11.8 rush mode: FIFO submission, event-driven pool, multi-page parallel a
   assert(tp.includes('pending >= rush.maxPending') && tp.includes('暂停抢任务'), 'wait for submissions to free a slot');
   assert(tp.includes('taskSubmitPage(page, undefined, task)'), 'submission is parameterized so it can run concurrently');
   assert(!tp.includes('session.task = previous'), 'no global session.task rewriting during parallel submission');
+});
+
+test('V11.9 console panels: three-row quick actions, rush orchestration, shared config endpoints', () => {
+  const html = read('windows/gui/index.html');
+  for (const id of ['rushStartAllBtn', 'rushStopAllBtn', 'settingsBtn', 'schedulerBtn', 'syncBtn', 'batchSchedBtn']) {
+    assert(html.includes('id="' + id + '"'), 'quick action / panel button ' + id);
+  }
+  assert(html.includes('oprow'), 'quick actions are grouped into rows');
+  assert(html.includes("'/api/task-'+engine+'/'+action"), 'GUI orchestrates both auto loop and rush');
+  assert(html.includes('scModeAuto') && html.includes('scModeRush'), 'scheduler mode is a two-choice checkbox');
+  assert(html.includes('bpAdd') && html.includes('gBpSaveAll'), 'multiple batch schedules are manageable');
+  assert(html.includes('不再领取新任务，已领取的任务全部提交完成才退出'), 'stop semantics documented');
+  const gs = read('windows/gui-server.mjs');
+  assert(gs.includes("'/api/task-rush/start'") && gs.includes('taskEngineAll'), 'rush one-click endpoints');
+  assert(gs.includes('/api/console/config') && gs.includes('patchSharedConfig') && gs.includes('cleanSchedules'), 'console config endpoints');
+  assert(gs.includes('consoleProxy'), 'instance API proxy for xlsx parsing / login / run');
+  const sched = read('naver-api/src/scheduler.mjs');
+  assert(sched.includes("mode: s.mode === 'rush'") && sched.includes('rushStart') && sched.includes('rushStop'), 'scheduler drives rush mode');
+  const bs = read('naver-api/src/batch-scheduler.mjs');
+  assert(bs.includes('getEffectiveBatchSchedules') && bs.includes('batchSchedules') && bs.includes('runBatchScheduleById'), 'multiple batch schedules backend');
+  const tp = read('naver-api/src/task-platform.mjs');
+  assert(tp.includes('不再领取新任务，已领取的任务提交完成后退出'), 'autoStop drains taken tasks');
+});
+
+test('V11.9 console panels: three-row quick actions, rush orchestration, shared config endpoints', () => {
+  const html = read('windows/gui/index.html');
+  for (const id of ['rushStartAllBtn', 'rushStopAllBtn', 'settingsBtn', 'schedulerBtn', 'syncBtn', 'batchSchedBtn']) {
+    assert(html.includes('id="' + id + '"'), 'quick action / panel button ' + id);
+  }
+  assert(html.includes('oprow'), 'quick actions are grouped into rows');
+  assert(html.includes("'/api/task-'+engine+'/'+action"), 'GUI orchestrates both auto loop and rush');
+  assert(html.includes('scModeAuto') && html.includes('scModeRush'), 'scheduler mode is a two-choice checkbox');
+  assert(html.includes('bpAdd') && html.includes('gBpSaveAll'), 'multiple batch schedules are manageable');
+  assert(html.includes('不再领取新任务，已领取的任务全部提交完成才退出'), 'stop semantics documented');
+  const gs = read('windows/gui-server.mjs');
+  assert(gs.includes("'/api/task-rush/start'") && gs.includes('taskEngineAll'), 'rush one-click endpoints');
+  assert(gs.includes('/api/console/config') && gs.includes('patchSharedConfig') && gs.includes('cleanSchedules'), 'console config endpoints');
+  assert(gs.includes('consoleProxy'), 'instance API proxy for xlsx parsing / login / run');
+  const sched = read('naver-api/src/scheduler.mjs');
+  assert(sched.includes("mode: s.mode === 'rush'") && sched.includes('rushStart') && sched.includes('rushStop'), 'scheduler drives rush mode');
+  const bs = read('naver-api/src/batch-scheduler.mjs');
+  assert(bs.includes('getEffectiveBatchSchedules') && bs.includes('batchSchedules') && bs.includes('runBatchScheduleById'), 'multiple batch schedules backend');
+  const tp = read('naver-api/src/task-platform.mjs');
+  assert(tp.includes('不再领取新任务，已领取的任务提交完成后退出'), 'autoStop drains taken tasks');
 });

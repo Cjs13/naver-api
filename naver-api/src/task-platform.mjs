@@ -517,7 +517,8 @@ export function autoStart({target = 0, intervalMs = 0} = {}) {
 export function autoStop() {
   if (!runner.running) return autoStatus();
   runnerStop = true;
-  runnerLog('收到停止指令，当前任务结束后退出', 'warn');
+  // V11.9：停止指令只阻止「继续领取」，已领取的任务一律提交完成后才退出。
+  runnerLog('收到停止指令：不再领取新任务，已领取的任务提交完成后退出', 'warn');
   return autoStatus();
 }
 
@@ -540,7 +541,8 @@ async function autoLoop() {
         const taken = await taskTake({refreshList: false});
         runnerLog('领取任务 ' + taken.task.taskId + '，待提交 ' + taken.total + ' 个');
         const all = await taskSubmitAll({
-          shouldStop: () => runnerStop || !runner.running || (runner.target > 0 && runner.completed >= runner.target),
+          // V11.9：停止后不再领取，但已领取任务必须全部提交完；仅目标达成时提前收尾。
+          shouldStop: () => (runner.target > 0 && runner.completed >= runner.target),
           onTaskComplete: (r) => {
             runner.completed++;
             runnerLog('任务 ' + r.taskId + ' 完成，累计 ' + runner.completed + ' 个', 'ok');

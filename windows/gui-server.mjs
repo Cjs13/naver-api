@@ -2,7 +2,7 @@
 // 所有实例操作都复用 windows/manage.mjs 的导出函数，与命令行总控台行为完全一致。
 import http from 'node:http';
 import {spawn} from 'node:child_process';
-import {readFileSync, writeFileSync, existsSync, mkdirSync} from 'node:fs';
+import {readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, unlinkSync, chmodSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {randomBytes as cryptoRandomBytes} from 'node:crypto';
@@ -21,7 +21,7 @@ const logoFile = join(here, 'gui', 'logo.b64');
 const stateDir = join(root, '.windows');
 const tokenFile = join(stateDir, 'gui-token.txt');
 const logFile = join(stateDir, 'gui-server.log');
-const VERSION = 'V11.8 内置浏览器版';
+const VERSION = 'V11.9 内置浏览器版';
 
 export const DEFAULT_GUI_PORT = 18090;
 
@@ -140,9 +140,9 @@ async function stateInstances() {
   return rows;
 }
 
-// 跨实例编排：用各实例自己的管理员 Token 调用其任务平台的自动循环启停。
+// 跨实例编排：用各实例自己的管理员 Token 调用其任务平台引擎（auto=自动循环 / rush=狂抢任务）的启停。
 // 只作用于「运行中且 Token 可读」的实例，逐台返回结果，便于总控台一键开启/停止运行。
-async function taskAutoAll(action, params = {}) {
+async function taskEngineAll(engine, action, params = {}) {
   const rows = await stateInstances();
   const targets = rows.filter((x) => x.running && x.hasToken);
   const results = [];
@@ -154,12 +154,22 @@ async function taskAutoAll(action, params = {}) {
       continue;
     }
     try {
-      const res = await fetch(`http://127.0.0.1:${it.port}/api/task/auto/${action}`, {
+      // 狂抢任务启动参数与实例控制台默认值一致，可在总控台按需传入。
+      const startBody = action === 'start'
+        ? (engine === 'rush'
+          ? {
+            target: Number(params.target) || 0,
+            intervalMs: Number(params.intervalMs) || 0,
+            takeConcurrency: Number(params.takeConcurrency) || 1,
+            submitConcurrency: Number(params.submitConcurrency) || 5,
+            pageParallel: params.pageParallel !== false,
+          }
+          : {target: Number(params.target) || 0, intervalMs: Number(params.intervalMs) || 0})
+        : {};
+      const res = await fetch(`http://127.0.0.1:${it.port}/api/task/${engine}/${action}`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},
-        body: JSON.stringify(action === 'start'
-          ? {target: Number(params.target) || 0, intervalMs: Number(params.intervalMs) || 0}
-          : {}),
+        body: JSON.stringify(startBody),
         signal: AbortSignal.timeout(15000),
       });
       let j = {};
@@ -175,7 +185,145 @@ async function taskAutoAll(action, params = {}) {
     }
   }
   const success = results.filter((r) => r.ok).length;
-  return {action, total: targets.length, success, failed: results.length - success, results};
+  return {engine, action, total: targets.length, success, failed: results.length - success, results};
+}
+
+// ===== V11.9 总控台弹窗：直接读写全局共享配置（不依赖任何实例在运行）=====
+// 共享文件位于所有实例共同的 dataRoot，实例端每次读取即时生效，因此总控台写入即对所有实例生效。
+function readJsonSafe(file) {
+  try {
+    const obj = JSON.parse(readFileSync(file, 'utf8'));
+    return obj && typeof obj === 'object' ? obj : null;
+  } catch { return null; }
+}
+function writeJsonAtomic(file, obj) {
+  mkdirSync(dirname(file), {recursive: true});
+  const tmp = file + '.tmp';
+  writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
+  renameSync(tmp, file);
+  try { chmodSync(file, 0o600); } catch {}
+}
+function defaultDataRoot() { return join(root, 'naver-api', 'data'); }
+function consoleDataRoot(rows) {
+  // 启动器（含自定义安装路径）会把 NAVER_DATA_ROOT 注入本进程，优先使用它。
+  if (process.env.NAVER_DATA_ROOT) return process.env.NAVER_DATA_ROOT;
+  const pick = rows.find((x) => x.running && x.dataRoot) || rows.find((x) => x.dataRoot);
+  return pick?.dataRoot || defaultDataRoot();
+}
+function sharedPaths(dataRoot) {
+  return {
+    headers: join(dataRoot, '_shared-session-headers.json'),
+    config: join(dataRoot, '_shared-config.json'),
+  };
+}
+function patchSharedConfig(dataRoot, patch = {}) {
+  const file = sharedPaths(dataRoot).config;
+  const cur = readJsonSafe(file) || {};
+  const next = {
+    version: 1,
+    sourceInstance: '总控台',
+    updatedAt: new Date().toISOString(),
+    settings: patch.settings !== undefined ? {...patch.settings} : (cur.settings ?? null),
+    scheduler: patch.scheduler !== undefined ? {...patch.scheduler} : (cur.scheduler ?? null),
+    batchSchedule: patch.batchSchedule !== undefined ? {...patch.batchSchedule} : (cur.batchSchedule ?? null),
+    ...(patch.batchSchedules !== undefined
+      ? {batchSchedules: [...patch.batchSchedules]}
+      : (cur.batchSchedules !== undefined ? {batchSchedules: cur.batchSchedules} : {})),
+  };
+  writeJsonAtomic(file, next);
+  return next;
+}
+function tomorrowAt(hhmm) {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${hhmm}`;
+}
+function clampInt(v, min, max, def) {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= min && n <= max ? n : def;
+}
+const DATETIME_RE = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/;
+function cleanSettings(raw = {}) {
+  return {
+    proxy: String(raw.proxy ?? '').slice(0, 500),
+    cacheMinutes: clampInt(raw.cacheMinutes, 0, 10080, 60),
+    rateLimit: clampInt(raw.rateLimit, 1, 10000, 60),
+    maxPages: clampInt(raw.maxPages, 1, 100, 20),
+    demo: Boolean(raw.demo),
+  };
+}
+function cleanScheduler(raw = {}) {
+  const def = {enabled: false, startTime: tomorrowAt('09:00'), stopTime: tomorrowAt('18:00'), target: 0, intervalMs: 0, mode: 'auto'};
+  const startTime = DATETIME_RE.test(raw.startTime) ? raw.startTime : def.startTime;
+  const stopTime = DATETIME_RE.test(raw.stopTime) ? raw.stopTime : def.stopTime;
+  if (startTime === stopTime || stopTime < startTime) throw new Error('SCHED_INVALID_RANGE');
+  return {
+    enabled: Boolean(raw.enabled), startTime, stopTime,
+    target: clampInt(raw.target, 0, 100000, 0),
+    intervalMs: clampInt(raw.intervalMs, 0, 600000, 0),
+    mode: raw.mode === 'rush' ? 'rush' : 'auto',
+  };
+}
+const RANGE_MODES = new Set(['today', 'yesterday', 'month', 'last7', 'custom']);
+function cleanHeaders(raw = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(raw || {})) if (typeof v === 'string') out[String(k).toLowerCase()] = v;
+  return out;
+}
+function cleanAccounts(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 500).filter((a) => a && typeof a.user === 'string' && a.user.trim() && typeof a.pwd === 'string' && a.pwd)
+    .map((a) => (a.owner ? {user: a.user.trim(), pwd: a.pwd, owner: String(a.owner).slice(0, 200)} : {user: a.user.trim(), pwd: a.pwd}));
+}
+function cleanSchedules(list) {
+  if (!Array.isArray(list) || list.length > 50) throw new Error('BATCH_SCHED_INVALID_SCHEDULES');
+  return list.map((s, i) => {
+    const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(s?.time) ? s.time : '09:00';
+    const rangeMode = RANGE_MODES.has(s?.rangeMode) ? s.rangeMode : 'today';
+    const id = typeof s?.id === 'string' && s.id ? s.id : `bs-${Date.now().toString(36)}-${i}`;
+    let st = typeof s?.st === 'string' ? s.st : '', et = typeof s?.et === 'string' ? s.et : '';
+    if (rangeMode === 'custom') {
+      const day = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      const d = `${day.getFullYear()}-${p(day.getMonth() + 1)}-${p(day.getDate())}`;
+      if (!st) st = `${d} 00:00:00`;
+      if (!et) et = `${d} 23:59:59`;
+      if (st > et) throw new Error('BATCH_SCHED_INVALID_RANGE_ORDER');
+    }
+    return {
+      id,
+      enabled: Boolean(s?.enabled),
+      time, rangeMode, st, et,
+      exportPath: String(s?.exportPath ?? '').slice(0, 500),
+      accounts: cleanAccounts(s?.accounts),
+      runner: typeof s?.runner === 'string' ? s.runner : '',
+    };
+  });
+}
+// 通用代理：转发到某个运行中实例的 /api/*，用于 xlsx 解析、一键登录、立即执行、状态日志等。
+async function consoleProxy(rows, {method = 'GET', path: subPath = '', body, instance} = {}) {
+  if (!/^\/api\/[A-Za-z0-9_\-/]+$/.test(subPath)) return {ok: false, error: 'INVALID_PATH'};
+  const targets = rows.filter((x) => x.running && x.hasToken);
+  const it = instance ? targets.find((x) => x.instance === instance) : targets[0];
+  if (!it) return {ok: false, error: 'NO_RUNNING_INSTANCE'};
+  let token = '';
+  try { token = readFileSync(join(it.dataRoot, it.instance, 'admin-token.txt'), 'utf8').trim(); } catch {}
+  if (!token) return {ok: false, error: 'NO_RUNNING_INSTANCE'};
+  const m = method === 'GET' ? 'GET' : (method === 'POST' || method === 'PUT' || method === 'DELETE' ? method : 'POST');
+  try {
+    const res = await fetch(`http://127.0.0.1:${it.port}${subPath}`, {
+      method: m,
+      headers: {'Authorization': 'Bearer ' + token, ...(body !== undefined ? {'Content-Type': 'application/json'} : {})},
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(90000),
+    });
+    let data = {};
+    try { data = await res.json(); } catch {}
+    return {ok: res.ok, status: res.status, data, instance: it.instance};
+  } catch (e) {
+    return {ok: false, error: e?.message || String(e)};
+  }
 }
 
 // 串行化所有写操作，避免 GUI 连点导致状态竞争。
@@ -198,7 +346,7 @@ function readBody(req) {
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > 128 * 1024) { reject(new Error('BODY_TOO_LARGE')); req.destroy(); return; }
+      if (size > 10 * 1024 * 1024) { reject(new Error('BODY_TOO_LARGE')); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => {
@@ -257,8 +405,32 @@ export function createGuiServer({
         return json(res, 200, {ok: true, instances: await stateInstances(), version: VERSION});
       }
 
+      // V11.9：四个弹窗共用的一次性配置读取（共享配置 / 实例列表 / 默认参数）。
+      if (path === '/api/console/config' && req.method === 'GET') {
+        const rows = await stateInstances();
+        const dataRoot = consoleDataRoot(rows);
+        const files = sharedPaths(dataRoot);
+        const headers = readJsonSafe(files.headers);
+        const cfg = readJsonSafe(files.config);
+        const settings = {...cleanSettings(), ...cleanSettings(cfg?.settings || {})};
+        const scheduler = {...cleanScheduler(), ...cleanScheduler(cfg?.scheduler || {})};
+        const schedules = Array.isArray(cfg?.batchSchedules)
+          ? cfg.batchSchedules
+          : (cfg?.batchSchedule ? [{...cfg.batchSchedule, id: cfg.batchSchedule.id || 'bs-legacy'}] : []);
+        try { if (schedules.length) cleanSchedules(schedules); } catch {}
+        return json(res, 200, {
+          ok: true, dataRoot,
+          sharedHeaders: {enabled: headers !== null, headers: headers || {}, fallback: settings.sessionHeaders || {}},
+          sharedEnabled: cfg !== null,
+          sharedConfig: cfg,
+          settings, scheduler, schedules,
+          instances: rows,
+        });
+      }
+
       // 无 body 的动作端点（启动/停止/清除全部）也接受 GET：前端空 body 会走 GET，兼容之。
-      const noBodyActions = new Set(['/api/start-all', '/api/stop-all', '/api/clean-all', '/api/task-auto/start', '/api/task-auto/stop']);
+      const noBodyActions = new Set(['/api/start-all', '/api/stop-all', '/api/clean-all',
+        '/api/task-auto/start', '/api/task-auto/stop', '/api/task-rush/start', '/api/task-rush/stop']);
       if (req.method !== 'POST' && !(req.method === 'GET' && noBodyActions.has(path))) {
         return json(res, 405, {ok: false, error: 'METHOD_NOT_ALLOWED'});
       }
@@ -309,11 +481,62 @@ export function createGuiServer({
         const r = await serialize(() => cleanAllInstances());
         return json(res, 200, {ok: true, result: r});
       }
-      // 总控台一键开启 / 停止所有实例的任务平台自动循环。
+      // 总控台一键开启 / 停止所有实例的「自动循环」或「狂抢任务」。
       if (path === '/api/task-auto/start' || path === '/api/task-auto/stop') {
         const action = path.endsWith('/start') ? 'start' : 'stop';
-        const r = await serialize(() => taskAutoAll(action, body));
+        const r = await serialize(() => taskEngineAll('auto', action, body));
         return json(res, 200, {ok: true, result: r});
+      }
+      if (path === '/api/task-rush/start' || path === '/api/task-rush/stop') {
+        const action = path.endsWith('/start') ? 'start' : 'stop';
+        const r = await serialize(() => taskEngineAll('rush', action, body));
+        return json(res, 200, {ok: true, result: r});
+      }
+
+      // ===== V11.9 总控台弹窗端点 =====
+      if (path.startsWith('/api/console/')) {
+        const rows = await stateInstances();
+        const dataRoot = consoleDataRoot(rows);
+        const files = sharedPaths(dataRoot);
+        if (path === '/api/console/settings') {
+          const settings = cleanSettings(body.settings || body);
+          const cfg = patchSharedConfig(dataRoot, {settings});
+          return json(res, 200, {ok: true, config: cfg});
+        }
+        if (path === '/api/console/shared-headers') {
+          const headers = cleanHeaders(body.headers);
+          writeJsonAtomic(files.headers, headers);
+          return json(res, 200, {ok: true, headers});
+        }
+        if (path === '/api/console/shared-headers/clear') {
+          try { unlinkSync(files.headers); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+          return json(res, 200, {ok: true});
+        }
+        if (path === '/api/console/shared-config/clear') {
+          try { unlinkSync(files.config); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+          return json(res, 200, {ok: true});
+        }
+        if (path === '/api/console/scheduler') {
+          const scheduler = cleanScheduler(body.scheduler || body);
+          const cfg = patchSharedConfig(dataRoot, {scheduler});
+          return json(res, 200, {ok: true, config: cfg});
+        }
+        if (path === '/api/console/schedules') {
+          const schedules = cleanSchedules(body.schedules);
+          // 兼容实例控制台旧版单任务读取：第一个任务同时写入 batchSchedule。
+          const cfg = patchSharedConfig(dataRoot, {batchSchedules: schedules, batchSchedule: schedules[0] || null});
+          return json(res, 200, {ok: true, config: cfg, schedules});
+        }
+        if (path === '/api/console/sync-now') {
+          // 有运行实例时走实例端 sync-now（把该实例配置 + 请求头写入共享）；否则直接重建共享配置。
+          const proxied = await consoleProxy(rows, {method: 'POST', path: '/api/sync-now', body: {}});
+          if (!proxied.ok) patchSharedConfig(dataRoot, {});
+          return json(res, 200, {ok: true, proxied: proxied.ok, instance: proxied.instance || null});
+        }
+        if (path === '/api/console/proxy') {
+          const r = await consoleProxy(rows, body);
+          return json(res, 200, {ok: true, result: r});
+        }
       }
       if (path === '/api/open') {
         const urls = Array.isArray(body.urls) && body.urls.length ? body.urls : [`http://127.0.0.1:${normalizePort(body.port)}/`];

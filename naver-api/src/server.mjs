@@ -22,7 +22,8 @@ import {
   getSchedulerConfig, setSchedulerConfig, schedulerStatus, startScheduler, stopScheduler,
 } from './scheduler.mjs';
 import {
-  setBatchScheduleConfig, runBatchOnce, batchSchedulerStatus, startBatchScheduler, stopBatchScheduler,
+  setBatchScheduleConfig, setBatchSchedulesConfig, getEffectiveBatchSchedules,
+  runBatchOnce, runBatchScheduleById, batchSchedulerStatus, startBatchScheduler, stopBatchScheduler,
 } from './batch-scheduler.mjs';
 import {listInstances, loginAllInstances} from './instance-registry.mjs';
 
@@ -390,6 +391,7 @@ app.put('/api/scheduler', {
         stopTime: {type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T([01]\\d|2[0-3]):[0-5]\\d$'},
         target: {type: 'integer', minimum: 0, maximum: 100000},
         intervalMs: {type: 'integer', minimum: 0, maximum: 600000},
+        mode: {type: 'string', enum: ['auto', 'rush']},
       },
     },
   },
@@ -468,7 +470,7 @@ app.post('/api/batch/export', {
 // ===== V10 批量查询定时任务（每天 HH:mm 批量查询并导出到本地路径）=====
 app.get('/api/batch-scheduler', async () => {
   const status = batchSchedulerStatus();
-  return {config: status.config, status};
+  return {config: status.config, status, schedules: status.schedules};
 });
 app.put('/api/batch-scheduler', {
   schema: {
@@ -492,9 +494,41 @@ app.put('/api/batch-scheduler', {
   try { return {ok: true, config: setBatchScheduleConfig(req.body)}; }
   catch (e) { throw new PublicError(400, e?.message || 'BATCH_SCHED_INVALID'); }
 });
-app.post('/api/batch-scheduler/run', async () => {
-  try { return {ok: true, result: await runBatchOnce(getEffectiveBatchSchedule(), {trigger: 'manual'})}; }
+// V11.9：总控台可一次保存多个批量查询定时任务（写共享配置，所有实例统一生效）。
+app.put('/api/batch-schedules', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['schedules'],
+      properties: {schedules: {type: 'array', maxItems: 50, items: {type: 'object', additionalProperties: true}}},
+    },
+  },
+}, async (req) => {
+  try { return {ok: true, schedules: setBatchSchedulesConfig(req.body.schedules)}; }
+  catch (e) { throw new PublicError(400, e?.message || 'BATCH_SCHED_INVALID'); }
+});
+// 按任务 id 立即执行一次（总控台弹窗「立即执行一次」用）。
+app.post('/api/batch-schedulers/run', {
+  schema: {
+    body: {type: 'object', additionalProperties: false, required: ['id'], properties: {id: {type: 'string', maxLength: 80}}},
+  },
+}, async (req) => {
+  try { return {ok: true, result: await runBatchScheduleById(req.body.id, {trigger: 'manual'})}; }
   catch (e) { throw new PublicError(400, e?.message || 'BATCH_SCHED_RUN_FAILED'); }
+});
+app.post('/api/batch-scheduler/run', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false,
+      properties: {id: {type: 'string', maxLength: 80}},
+    },
+  },
+}, async (req) => {
+  try {
+    const result = req.body.id
+      ? await runBatchScheduleById(req.body.id, {trigger: 'manual'})
+      : await runBatchOnce(getEffectiveBatchSchedule(), {trigger: 'manual'});
+    return {ok: true, result};
+  } catch (e) { throw new PublicError(400, e?.message || 'BATCH_SCHED_RUN_FAILED'); }
 });
 
 // ===== V10 多实例编排：列出实例 / 导入账号一键登录全部实例 =====

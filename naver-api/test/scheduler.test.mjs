@@ -164,3 +164,37 @@ test('scheduler disabled config does not fire', () => {
   assert.equal(starts.length, 0, '未启用时不应触发');
   sched.__resetSchedulerTestHooks();
 });
+
+test('V11.9 scheduler mode (auto/rush) is validated and drives the selected engine', () => {
+  sched.__resetSchedulerState();
+  assert.throws(() => sched.setSchedulerConfig({mode: 'nope'}), /SCHED_INVALID_MODE/);
+  const starts = [], stops = [];
+  let running = false, now = at('2026-12-21T08:59');
+  sched.setSchedulerConfig({enabled: true, startTime: '2026-12-21T09:00', stopTime: '2026-12-21T18:00', mode: 'rush'});
+  assert.equal(sched.getSchedulerConfig().mode, 'rush');
+  sched.__setSchedulerTestHooks({
+    now: () => now, isRunning: () => running,
+    onStart: (cfg) => { starts.push(cfg); running = true; },
+    onStop: (mode) => { stops.push(mode); running = false; },
+  });
+  sched.__tick();
+  assert.equal(starts.length, 0);
+  now = at('2026-12-21T09:00');
+  sched.__tick(); sched.__tick();
+  assert.equal(starts.length, 1, 'rush start fires once');
+  assert.equal(starts[0].mode, 'rush');
+  assert.ok(sched.schedulerStatus().logs.some((l) => l.msg.includes('狂抢任务')));
+  now = at('2026-12-21T18:00');
+  sched.__tick();
+  assert.equal(stops.length, 1);
+  assert.equal(stops[0], 'rush', 'stop targets the rush engine');
+  assert.equal(sched.schedulerStatus().mode, 'rush');
+  assert.ok(sched.schedulerStatus().logs.some((l) => l.msg.includes('不再领取新任务')));
+  // 切换模式会改变配置签名，允许重新触发（且只走新的引擎）。
+  running = false;
+  sched.setSchedulerConfig({mode: 'auto'});
+  sched.__tick();
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].mode, 'auto');
+  sched.__resetSchedulerTestHooks();
+});

@@ -17,7 +17,8 @@ const RANGE_MODES = ['today', 'yesterday', 'month', 'last7', 'custom'];
 let timer = null;
 let logs = [];
 let lastRun = null;
-let firedKey = null;
+const lastRuns = new Map();   // V11.9：每个定时任务各自记录最近一次执行
+const firedKeys = new Map();  // V11.9：每个定时任务各自的「日期|时间」去重键
 
 function pad(n) { return String(n).padStart(2, '0'); }
 function dateKey(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
@@ -92,6 +93,58 @@ export function setBatchScheduleConfig(patch = {}) {
   return next;
 }
 
+// ===== V11.9 多个批量查询定时任务 =====
+// 共享配置里的 batchSchedules 数组；旧版只有单个 batchSchedule 时自动包成数组，保证兼容。
+function newScheduleId() {
+  return 'bs-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+}
+function normalizeSchedule(raw) {
+  const base = {
+    id: typeof raw?.id === 'string' && raw.id ? raw.id : newScheduleId(),
+    enabled: false, time: '09:00', rangeMode: 'today', st: '', et: '', exportPath: '', accounts: [], runner: '',
+  };
+  const accounts = normalizeAccounts(raw?.accounts);
+  return validate({
+    ...base,
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : base.enabled,
+    time: typeof raw?.time === 'string' ? raw.time : base.time,
+    rangeMode: typeof raw?.rangeMode === 'string' ? raw.rangeMode : base.rangeMode,
+    st: typeof raw?.st === 'string' ? raw.st : base.st,
+    et: typeof raw?.et === 'string' ? raw.et : base.et,
+    exportPath: typeof raw?.exportPath === 'string' ? raw.exportPath : base.exportPath,
+    accounts: accounts !== undefined ? accounts : base.accounts,
+    runner: typeof raw?.runner === 'string' ? raw.runner : base.runner,
+    id: base.id,
+  });
+}
+export function getEffectiveBatchSchedules() {
+  const shared = getSharedConfig();
+  if (shared && Array.isArray(shared.batchSchedules) && shared.batchSchedules.length) {
+    const out = [];
+    for (const raw of shared.batchSchedules) {
+      try { out.push(normalizeSchedule(raw)); } catch {}
+    }
+    if (out.length) return out;
+  }
+  const legacy = getEffectiveBatchSchedule();
+  return [{...legacy, id: legacy.id || 'bs-legacy'}];
+}
+// 总控台一次保存整组任务：写共享配置让所有实例立刻生效，同时本地留档。
+export function setBatchSchedulesConfig(list = []) {
+  if (!Array.isArray(list) || list.length > 50) throw new Error('BATCH_SCHED_INVALID_SCHEDULES');
+  const normalized = list.map(normalizeSchedule);
+  getState().settings.batchSchedules = normalized;
+  save();
+  setSharedConfig({batchSchedules: normalized, batchSchedule: normalized[0] || null});
+  schedLog(`批量查询定时任务已更新：共 ${normalized.length} 个（${normalized.filter((x) => x.enabled).length} 个启用）`, 'info');
+  return normalized;
+}
+export function runBatchScheduleById(id, deps = {}) {
+  const cfg = getEffectiveBatchSchedules().find((x) => x.id === id);
+  if (!cfg) throw new Error('BATCH_SCHED_NOT_FOUND');
+  return runBatchOnce(cfg, deps);
+}
+
 // ===== 时间范围计算 =====
 export function computeRange(mode, st, et, now = new Date()) {
   const y = now.getFullYear(), mo = now.getMonth(), d = now.getDate();
@@ -140,6 +193,7 @@ export async function runBatchOnce(cfg, deps = {}) {
   write(file, Buffer.from(b64, 'base64'));
   const success = rows.filter((r) => !r.error).length;
   lastRun = {at: now.toISOString(), file, st, et, total: rows.length, success, failed: rows.length - success, trigger: deps.trigger || 'manual'};
+  if (cfg.id) lastRuns.set(cfg.id, lastRun);
   addLog({method: 'BATCH_SCHED', path: '/batch-scheduler/run', keyName: '批量查询定时任务', status: 200, durationMs: 0, detail: `${success}/${rows.length} -> ${file}`});
   save();
   schedLog(`已导出 ${success}/${rows.length} 条到 ${file}（${st} ~ ${et}）`, 'ok');
@@ -147,18 +201,20 @@ export async function runBatchOnce(cfg, deps = {}) {
 }
 
 function tick(deps = {}) {
-  const cfg = getEffectiveBatchSchedule();
-  if (!cfg.enabled) return;
-  if (cfg.runner && cfg.runner !== instanceName) return;
   const now = deps.now ? deps.now() : new Date();
-  const key = `${dateKey(now)}|${cfg.time}`;
-  if (firedKey === key) return;
-  if (hhmm(now) < cfg.time) return;
-  firedKey = key;
-  schedLog(`到达每日定时 ${cfg.time}，开始批量查询（${cfg.accounts.length} 个账号）`, 'info');
-  void runBatchOnce(cfg, {...deps, trigger: 'scheduled'}).catch((e) => {
-    schedLog(`定时批量查询失败：${e?.code || e?.message || String(e)}`, 'err');
-  });
+  for (const cfg of getEffectiveBatchSchedules()) {
+    if (!cfg.enabled) continue;
+    // 谁配置谁执行，多实例同步后同一任务只导出一次。
+    if (cfg.runner && cfg.runner !== instanceName) continue;
+    const key = `${dateKey(now)}|${cfg.time}`;
+    if (firedKeys.get(cfg.id) === key) continue;
+    if (hhmm(now) < cfg.time) continue;
+    firedKeys.set(cfg.id, key);
+    schedLog(`到达每日定时 ${cfg.time}（任务 ${cfg.id}），开始批量查询（${cfg.accounts.length} 个账号）`, 'info');
+    void runBatchOnce(cfg, {...deps, trigger: 'scheduled'}).catch((e) => {
+      schedLog(`定时批量查询失败[${cfg.id}]：${e?.code || e?.message || String(e)}`, 'err');
+    });
+  }
 }
 
 export function startBatchScheduler() {
@@ -187,6 +243,8 @@ export function batchSchedulerStatus() {
     isRunner: !cfg.runner || cfg.runner === instanceName,
     runner: cfg.runner || '',
     instance: instanceName,
+    schedules: getEffectiveBatchSchedules(),
+    lastRuns: Object.fromEntries(lastRuns),
     lastRun,
     logs: logs.slice(0, 100),
   };
@@ -194,4 +252,4 @@ export function batchSchedulerStatus() {
 
 // 测试钩子：直接推进一次检查 / 清空运行状态
 export function __tick(deps) { tick(deps); }
-export function __resetBatchSchedulerState() { logs = []; lastRun = null; firedKey = null; }
+export function __resetBatchSchedulerState() { logs = []; lastRun = null; firedKeys.clear(); lastRuns.clear(); }

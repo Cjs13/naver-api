@@ -2,8 +2,10 @@
 // 每个实例各自持有一份配置与运行状态（配置存各自 store.json 的 settings.scheduler，
 // 运行状态只在进程内存，重启清零）。调度器随服务进程运行，控制台页面关闭也照常生效。
 // 触发一次后按「配置签名」去重：同一组配置只触发一次；修改时间/参数后可再次触发。
+// V11.9：定时任务可选择控制「启动自动循环」或「狂抢任务」（mode: auto|rush），
+// 到停止时间时只发停止指令（不再领取，已领取任务提交完才真正退出）。
 import {getState, save, addLog, getSharedConfig} from './store.mjs';
-import {autoStart, autoStop, autoStatus} from './task-platform.mjs';
+import {autoStart, autoStop, autoStatus, rushStart, rushStop, rushStatus} from './task-platform.mjs';
 
 const TICK_MS = 1000;
 const MAX_LOGS = 100;
@@ -20,14 +22,22 @@ export function __setSchedulerTestHooks(hooks) { testHooks = hooks; }
 export function __resetSchedulerTestHooks() { testHooks = null; }
 
 function nowDate() { return testHooks?.now ? testHooks.now() : new Date(); }
-function isRunning() { return testHooks?.isRunning ? testHooks.isRunning() : autoStatus().running; }
-function callStart(cfg) {
-  if (testHooks?.onStart) { testHooks.onStart(cfg); return; }
-  autoStart({target: cfg.target, intervalMs: cfg.intervalMs});
+function modeName(mode) { return mode === 'rush' ? '狂抢任务' : '自动循环'; }
+function isRunning(mode = 'auto') {
+  if (testHooks?.isRunning) return testHooks.isRunning(mode);
+  return mode === 'rush' ? rushStatus().running : autoStatus().running;
 }
-function callStop() {
-  if (testHooks?.onStop) { testHooks.onStop(); return; }
-  autoStop();
+function callStart(cfg) {
+  const mode = cfg.mode === 'rush' ? 'rush' : 'auto';
+  if (testHooks?.onStart) { testHooks.onStart(cfg); return; }
+  const params = {target: cfg.target, intervalMs: cfg.intervalMs};
+  if (mode === 'rush') rushStart(params);
+  else autoStart(params);
+}
+function callStop(mode = 'auto') {
+  if (testHooks?.onStop) { testHooks.onStop(mode); return; }
+  if (mode === 'rush') rushStop();
+  else autoStop();
 }
 
 function schedLog(msg, type = '') {
@@ -48,7 +58,7 @@ function defaultDateAt(hhmm) {
   return `${localDateKey(d)}T${hhmm}`;
 }
 export function defaultSchedulerConfig() {
-  return {enabled: false, startTime: defaultDateAt('09:00'), stopTime: defaultDateAt('18:00'), target: 0, intervalMs: 0};
+  return {enabled: false, startTime: defaultDateAt('09:00'), stopTime: defaultDateAt('18:00'), target: 0, intervalMs: 0, mode: 'auto'};
 }
 
 // 旧版配置是 HH:mm（每天重复）；升级后迁移为「今天/明天」的该时刻，避免突然失效。
@@ -78,12 +88,13 @@ export function getSchedulerConfig() {
     stopTime: normalizeDateTime(s.stopTime) || base.stopTime,
     target: Number.isInteger(s.target) ? s.target : base.target,
     intervalMs: Number.isInteger(s.intervalMs) ? s.intervalMs : base.intervalMs,
+    mode: s.mode === 'rush' ? 'rush' : 'auto',
   };
 }
 
 // 配置签名：时间或参数变化即视为新任务，允许重新触发。
 function configSig(cfg) {
-  return `${cfg.startTime}|${cfg.stopTime}|${cfg.target}|${cfg.intervalMs}`;
+  return `${cfg.startTime}|${cfg.stopTime}|${cfg.target}|${cfg.intervalMs}|${cfg.mode}`;
 }
 
 function validateDateTime(v) {
@@ -103,12 +114,14 @@ export function setSchedulerConfig(patch = {}) {
     stopTime: patch.stopTime !== undefined ? patch.stopTime : cur.stopTime,
     target: patch.target !== undefined ? patch.target : cur.target,
     intervalMs: patch.intervalMs !== undefined ? patch.intervalMs : cur.intervalMs,
+    mode: patch.mode !== undefined ? patch.mode : cur.mode,
   };
   if (!validateDateTime(next.startTime) || !validateDateTime(next.stopTime)) throw new Error('SCHED_INVALID_TIME');
   if (next.startTime === next.stopTime) throw new Error('SCHED_SAME_TIME');
   if (next.stopTime < next.startTime) throw new Error('SCHED_INVALID_RANGE');
   if (!Number.isInteger(next.target) || next.target < 0 || next.target > 100000) throw new Error('SCHED_INVALID_TARGET');
   if (!Number.isInteger(next.intervalMs) || next.intervalMs < 0 || next.intervalMs > 600000) throw new Error('SCHED_INVALID_INTERVAL');
+  if (next.mode !== 'auto' && next.mode !== 'rush') throw new Error('SCHED_INVALID_MODE');
   getState().settings.scheduler = next;
   save();
   schedLog(`配置已更新：${next.enabled ? '已开启' : '已关闭'}，${next.startTime} 启动 / ${next.stopTime} 停止，目标 ${next.target}，间隔 ${next.intervalMs}ms`, 'info');
@@ -122,28 +135,31 @@ function fire(type, detail) {
 }
 
 function doStart(cfg) {
+  const label = modeName(cfg.mode);
   try {
-    if (isRunning()) { schedLog('到启动时间，但自动循环已在运行，跳过', 'warn'); fire('skip', '自动循环已在运行'); return; }
+    if (isRunning(cfg.mode)) { schedLog(`到启动时间，但${label}已在运行，跳过`, 'warn'); fire('skip', `${label}已在运行`); return; }
     callStart(cfg);
-    schedLog(`已到启动时间 ${cfg.startTime}，自动循环已启动（目标 ${cfg.target}，间隔 ${cfg.intervalMs}ms）`, 'ok');
-    fire('start', `target=${cfg.target} intervalMs=${cfg.intervalMs}`);
+    schedLog(`已到启动时间 ${cfg.startTime}，${label}已启动（目标 ${cfg.target}，间隔 ${cfg.intervalMs}ms）`, 'ok');
+    fire('start', `mode=${cfg.mode} target=${cfg.target} intervalMs=${cfg.intervalMs}`);
   } catch (e) {
     const code = e?.code || e?.message || String(e);
     // 最常见是未登录：记一条明确的跳过日志，等用户处理后修改配置再触发。
-    schedLog(`到启动时间，但启动失败：${code}（请先在「任务平台」登录）`, 'err');
+    schedLog(`到启动时间，但${label}启动失败：${code}（请先在「任务平台」登录）`, 'err');
     fire('skip', code);
   }
 }
 
-function doStop() {
+function doStop(cfg) {
+  const label = modeName(cfg.mode);
   try {
-    if (!isRunning()) { schedLog('到停止时间，但自动循环未在运行，跳过', 'warn'); fire('skip', '自动循环未运行'); return; }
-    callStop();
-    schedLog('已到停止时间，已发出停止指令（当前任务结束后退出）', 'ok');
-    fire('stop', 'autoStop');
+    if (!isRunning(cfg.mode)) { schedLog(`到停止时间，但${label}未在运行，跳过`, 'warn'); fire('skip', `${label}未运行`); return; }
+    callStop(cfg.mode);
+    // V11.9：停止指令只阻止继续领取，已领取任务由引擎提交完成后才真正退出。
+    schedLog(`已到停止时间，已对${label}发出停止指令（不再领取新任务，已领取任务提交完成后退出）`, 'ok');
+    fire('stop', `${cfg.mode}Stop`);
   } catch (e) {
     const code = e?.code || e?.message || String(e);
-    schedLog(`到停止时间，停止失败：${code}`, 'err');
+    schedLog(`到停止时间，${label}停止失败：${code}`, 'err');
     fire('skip', code);
   }
 }
@@ -162,7 +178,7 @@ function tick() {
   // 停止：到达指定时间点，且该配置未触发过。
   if (key >= cfg.stopTime && firedSig.stop !== sig) {
     firedSig.stop = sig;
-    doStop();
+    doStop(cfg);
   }
 }
 
@@ -199,6 +215,7 @@ export function schedulerStatus() {
     running: isRunning(),
     inWindow: cfg.enabled ? (key >= cfg.startTime && key < cfg.stopTime) : false,
     now: key,
+    mode: cfg.mode,
     lastAction,
     fired: {start: firedSig.start === sig, stop: firedSig.stop === sig},
     logs: logs.slice(0, 100),

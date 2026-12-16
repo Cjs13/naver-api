@@ -211,6 +211,10 @@ export function setSharedConfig(patch = {}) {
     settings: patch.settings !== undefined ? {...patch.settings} : (cur.settings ?? null),
     scheduler: patch.scheduler !== undefined ? {...patch.scheduler} : (cur.scheduler ?? null),
     batchSchedule: patch.batchSchedule !== undefined ? {...patch.batchSchedule} : (cur.batchSchedule ?? null),
+    // V11.9：多个批量查询定时任务（数组），未传时保留原值，避免被其它字段写入时抹掉。
+    ...(patch.batchSchedules !== undefined
+      ? {batchSchedules: Array.isArray(patch.batchSchedules) ? [...patch.batchSchedules] : []}
+      : (cur.batchSchedules !== undefined ? {batchSchedules: cur.batchSchedules} : {})),
   };
   const tmp = sharedConfigFile + '.tmp';
   writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');

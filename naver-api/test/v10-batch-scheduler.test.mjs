@@ -109,3 +109,32 @@ test('runBatchOnce isolates failing accounts', async () => {
   assert.equal(result.success, 1);
   assert.equal(result.failed, 1);
 });
+
+test('V11.9 multiple batch schedules are configurable, readable and each fired once', async () => {
+  sched.__resetBatchSchedulerState();
+  const dir = mkdtempSync(join(tmpdir(), 'naver-v11-export-'));
+  const writes = [];
+  const list = sched.setBatchSchedulesConfig([
+    {id: 's1', enabled: true, time: '08:00', rangeMode: 'today', exportPath: dir, accounts: [{user: 'a', pwd: 'p'}], runner: 'batchrun'},
+    {id: 's2', enabled: true, time: '09:00', rangeMode: 'today', exportPath: dir, accounts: [{user: 'b', pwd: 'p'}], runner: 'batchrun'},
+  ]);
+  assert.equal(list.length, 2);
+  assert.equal(store.getSharedConfig().batchSchedules.length, 2);
+  assert.equal(sched.getEffectiveBatchSchedules().length, 2);
+  assert.equal(sched.batchSchedulerStatus().schedules.length, 2);
+  const deps = {
+    now: () => at('2026-12-15 09:30:00'),
+    query: async (user) => ({user, total: 1, completed: 1, rate: '100.00%'}),
+    write: (file) => { writes.push(file); },
+  };
+  sched.__tick(deps);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(writes.length, 2, 'both scheduled tasks export');
+  sched.__tick(deps);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(writes.length, 2, 'each task fires only once per day');
+  const manual = await sched.runBatchScheduleById('s2', {...deps, trigger: 'manual'});
+  assert.equal(manual.trigger, 'manual');
+  assert.throws(() => sched.setBatchSchedulesConfig(new Array(51).fill({})), /BATCH_SCHED_INVALID_SCHEDULES/);
+  store.clearSharedConfig();
+});

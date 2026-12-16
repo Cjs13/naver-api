@@ -71,7 +71,7 @@ test('GUI serves HTML with injected token and health endpoint', {concurrency: fa
     assert.ok(html.includes('id="fSort"') && html.includes('value="desc"'), 'instance list has asc/desc sort');
     assert.ok(html.includes('naturalCmp'), 'natural numeric instance-name ordering');
     assert.ok(html.includes('id="autoStartAllBtn"') && html.includes('id="autoStopAllBtn"'), 'one-click auto-loop buttons');
-    assert.ok(html.includes("api('/api/task-auto/'+action,{},'POST')"), 'auto-loop uses GUI endpoints');
+    assert.ok(html.includes("api('/api/task-'+engine+'/'+action,{},'POST')"), 'auto-loop / rush use GUI endpoints');
     const health = await (await fetch(base + '/api/health')).json();
     assert.equal(health.app, 'naver-gui');
   });

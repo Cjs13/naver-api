@@ -21,6 +21,8 @@ V11.7 补充：狂抢任务提交侧改为 **FIFO 优先队列**（`rushQueue` +
 
 V11.8 补充：狂抢任务新增**领取任务线程控制** `takeConcurrency`（默认 1，1~20，0=默认），领取侧 `rushTakeLoop()` 改为按 `takeConcurrency` 启动 N 个 `rushTakeWorker()` 并发抢任务，与提交侧的 worker 池相互独立，可分别调领取速度和提交速度；新增 `rushTakeReserved` **在途名额预约**（发请求前占位、返回后转实际入队），`rushPendingCount()` = 预约 + 队列 + 提交中，保证多线程同时抢也不突破 `maxPending=5` 上限；`rushStatus()` 新增 `takeConcurrency/taking`，控制台加「领取线程（狂抢）」输入与面板「领取线程 / 正在领取」，`rush/start` schema 接受 `takeConcurrency`，越界返回 `TASK_RUSH_INVALID_TAKE_CONCURRENCY`。默认单线程领取与旧版行为一致。
 
+V11.9 补充：**总控台集中化**。「快速操作」改三行排版（实例控制 4 按钮 / 任务循环 4 按钮 / 设置弹窗 4 按钮），新增 `/api/task-rush/start|stop` 对所有运行中实例一键启停狂抢任务；`taskEngineAll()` 泛化编排自动循环与狂抢。**点停止后不再领取新任务，已领取任务全部提交完成才退出**：`autoStop()` 只阻止下一轮领取，`taskSubmitAll()` 不再因 `runnerStop` 中断，`rushStop()` 原本已 drain 在途任务，定时任务到停止时间同样遵循。新增 `/api/console/*` 端点：`config`（一次性读共享配置/实例/默认参数）、`settings`、`shared-headers`、`scheduler`、`schedules`、`sync-now`、`shared-config/clear`、`shared-headers/clear` 与通用 `proxy`；总控台直接读写 `dataRoot/_shared-config.json` 与 `_shared-session-headers.json`，配置不依赖实例运行即对所有实例（含以后新建）生效。四个弹窗分别迁移「接口设置」「系统设置·定时任务」「系统设置·批量查询定时任务」「多实例同步」全部功能。后端 `scheduler.mjs` 增 `mode`（`auto`/`rush`，勾选二选一，签名含 mode，状态暴露 mode）；`batch-scheduler.mjs` 增 `batchSchedules` 数组多任务（`setBatchSchedulesConfig`/`getEffectiveBatchSchedules`/`runBatchScheduleById`，每任务独立 firedKey/runner/lastRun），`store.mjs` 的 `setSharedConfig` 保留该数组；`server.mjs` 增 `PUT /api/batch-schedules`、`POST /api/batch-schedulers/run`。
+
 ---
 
 ## 快速开始
