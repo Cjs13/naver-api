@@ -4,7 +4,7 @@ import Fastify from 'fastify';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-// 狂抢任务：领取循环 + 多线程提交循环并行，在途任务上限 5，满了等提交释放再继续抢。
+// 狂抢任务：领取循环 + 多线程提交循环并行，在途任务上限 10，满了等提交释放再继续抢。
 const port = 19093;
 process.env.TASK_PLATFORM_BASE = `http://127.0.0.1:${port}`;
 
@@ -70,10 +70,10 @@ const waitFor = async (pred, timeout = 8000) => {
   }
 };
 
-test('rush mode runs taking and multi-threaded submitting in parallel with a 5-task cap', async (t) => {
+test('rush mode runs taking and multi-threaded submitting in parallel with a 10-task cap', async (t) => {
   await mock.listen({host: '127.0.0.1', port});
   try {
-    await t.test('parallel taking + concurrent submitting, cap 5 then wait for release', async () => {
+    await t.test('parallel taking + concurrent submitting, cap 10 then wait for release', async () => {
       await task.taskLogin('tester', 'right');
       const samples = {maxPending: 0, maxSubmitting: 0, sawWaiting: false, sawTakeWhileSubmitting: false};
       const sampler = setInterval(() => {
@@ -86,21 +86,21 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 5-t
       try {
         const s0 = await task.rushStart({target: 0, intervalMs: 0});
         assert.equal(s0.running, true);
-        assert.equal(s0.maxPending, 5, 'default in-flight cap must be 5');
+        assert.equal(s0.maxPending, 10, 'default in-flight cap must be 10');
         await new Promise((r) => setTimeout(r, 650));
         assert.throws(() => task.autoStart({target: 1}), (e) => e.code === 'TASK_RUSH_RUNNING', 'auto and rush are mutually exclusive');
         const mid = task.rushStatus();
-        assert.ok(mid.pending <= 5, 'in-flight tasks never exceed 5, got ' + mid.pending);
-        assert.ok(samples.maxPending <= 5, 'sampled pending never exceeded 5');
+        assert.ok(mid.pending <= 10, 'in-flight tasks never exceed 10, got ' + mid.pending);
+        assert.ok(samples.maxPending <= 10, 'sampled pending never exceeded 10');
         assert.ok(samples.maxSubmitting > 1, 'submission must be multi-threaded, max=' + samples.maxSubmitting);
-        assert.ok(samples.maxSubmitting <= 5, 'concurrent submissions must not exceed cap');
+        assert.ok(samples.maxSubmitting <= 10, 'concurrent submissions must not exceed cap');
         assert.ok(maxConcurrentSubmits > 1, 'real submit requests must overlap');
         assert.ok(samples.sawWaiting, 'must wait for submissions to release a slot when cap reached');
         assert.ok(samples.sawTakeWhileSubmitting, 'taking must proceed while submissions are in flight');
-        assert.ok(takeCount > 5, 'after submissions free slots, taking must continue, taken=' + takeCount);
+        assert.ok(takeCount > 10, 'after submissions free slots, taking must continue, taken=' + takeCount);
         assert.ok(mid.completed > 0, 'tasks are actually completed');
         // 领取与提交是同一段时间内同时发生的（不是先抢够再提交）
-        assert.ok(mid.taken > mid.completed || mid.submitting.length > 0 || takeCount > 5);
+        assert.ok(mid.taken > mid.completed || mid.submitting.length > 0 || takeCount > 10);
       } finally {
         task.rushStop();
         await waitFor(() => !task.rushStatus().running);

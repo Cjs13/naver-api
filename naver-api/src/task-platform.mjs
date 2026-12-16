@@ -581,12 +581,12 @@ async function autoLoop() {
 }
 
 // ===== 狂抢任务引擎（领取与提交并行；提交按"先领取先提交"FIFO，并可并发提交）=====
-// 领取循环持续抢任务；手上"未完成且未放弃"的任务达到 maxPending（默认 5）时暂停领取，
+// 领取循环持续抢任务；手上"未完成且未放弃"的任务达到 maxPending（默认 10）时暂停领取，
 // 等并发提交把任务做掉、名额释放后继续抢。
 // V11.8：领取侧改为可配置线程数的 worker 池（takeConcurrency），并用 rushTakeReserved
 // 预约在途名额，保证多线程同时抢任务也不会突破 maxPending 上限。
 // 状态只在进程内存，服务重启即清空。
-const RUSH_DEFAULT_MAX_PENDING = 5;
+const RUSH_DEFAULT_MAX_PENDING = 10;
 const RUSH_DEFAULT_TAKE_CONCURRENCY = 1;
 let rush = {
   running: false,

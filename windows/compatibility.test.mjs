@@ -91,17 +91,17 @@ test('V11.8 rush mode: FIFO submission, event-driven pool, multi-page parallel a
   const html = read('naver-api/console/index.html');
   assert(html.includes('id="rushStartBtn"') && html.includes('狂抢任务'), 'rush button next to auto loop');
   assert(html.includes('/task/rush/start') && html.includes('/task/rush/status') && html.includes('/task/rush/stop'), 'console calls rush endpoints');
-  assert(html.includes('maxPending:5') && html.includes('paintRush'), 'rush status panel with cap 5');
+  assert(html.includes('id="rushMaxPending"') && html.includes('paintRush'), 'rush status panel with configurable in-flight cap');
   assert(html.includes('id="rushConcurrency"') && html.includes('id="rushPageParallel"'), 'submission concurrency and page-parallel controls');
   assert(html.includes('id="rushTakeConcurrency"'), 'taking thread count control');
-  assert(html.includes('submitConcurrency') && html.includes('pageParallel') && html.includes('takeConcurrency'), 'console sends acceleration and taking options');
+  assert(html.includes('maxPending,takeConcurrency,submitConcurrency,pageParallel'), 'console sends all rush options including maxPending');
   const server = read('naver-api/src/server.mjs');
   assert(server.includes("'/api/task/rush/start'") && server.includes("'/api/task/rush/stop'"), 'rush endpoints exposed');
   assert(server.includes('rushStatus, rushStart, rushStop'), 'rush engine imported');
   assert(server.includes('submitConcurrency:') && server.includes('pageParallel:') && server.includes('takeConcurrency:'), 'rush start schema accepts acceleration and taking options');
   const tp = read('naver-api/src/task-platform.mjs');
   assert(tp.includes('export function rushStart') && tp.includes('export function rushStop') && tp.includes('export function rushStatus'), 'rush engine');
-  assert(tp.includes('RUSH_DEFAULT_MAX_PENDING = 5'), 'default in-flight cap is 5');
+  assert(tp.includes('RUSH_DEFAULT_MAX_PENDING = 10'), 'default in-flight cap is 10');
   assert(tp.includes('rushTakeLoop') && tp.includes('rushSubmitLoop') && tp.includes('Promise.all([rushTakeLoop(), rushSubmitLoop()])'), 'taking and submitting are parallel loops');
   assert(tp.includes('rushQueue') && tp.includes('rushDispatch') && tp.includes('rushWaitEvent') && tp.includes('rushNotify'), 'FIFO queue with event-driven worker pool');
   assert(tp.includes('rushActive.size < rush.submitConcurrency'), 'submission concurrency is independently configurable');
@@ -135,24 +135,32 @@ test('V11.9 console panels: three-row quick actions, rush orchestration, shared 
   assert(tp.includes('不再领取新任务，已领取的任务提交完成后退出'), 'autoStop drains taken tasks');
 });
 
-test('V11.9 console panels: three-row quick actions, rush orchestration, shared config endpoints', () => {
+
+test('V11.10 fixes: confirm dialog above panels, configurable rush cap 10, scrollable tab bar for many instances', () => {
   const html = read('windows/gui/index.html');
-  for (const id of ['rushStartAllBtn', 'rushStopAllBtn', 'settingsBtn', 'schedulerBtn', 'syncBtn', 'batchSchedBtn']) {
-    assert(html.includes('id="' + id + '"'), 'quick action / panel button ' + id);
-  }
-  assert(html.includes('oprow'), 'quick actions are grouped into rows');
-  assert(html.includes("'/api/task-'+engine+'/'+action"), 'GUI orchestrates both auto loop and rush');
-  assert(html.includes('scModeAuto') && html.includes('scModeRush'), 'scheduler mode is a two-choice checkbox');
-  assert(html.includes('bpAdd') && html.includes('gBpSaveAll'), 'multiple batch schedules are manageable');
-  assert(html.includes('不再领取新任务，已领取的任务全部提交完成才退出'), 'stop semantics documented');
+  // 一、确认框层级必须高于设置弹窗（两者都用 .mask，原先同 z-index 被后面的 panelMask 盖住）
+  assert(/\.mask\{[^}]*z-index:50\}/.test(html), 'base mask z-index 50');
+  assert(/#mask\{z-index:80\}/.test(html) && /#exitMask\{z-index:85\}/.test(html), 'confirm masks stacked above panelMask');
+  assert(html.indexOf('#mask{z-index:80}') < html.indexOf('</style>'), 'z-index overrides inside style block');
+  // 二、狂抢在途上限默认 10 且可在总控台弹窗设置
+  assert(html.includes('id="rushMask"') && html.includes('id="rmMaxPending"'), 'rush start options modal with maxPending field');
+  assert(html.includes('value="10"') && html.includes("id=\"rmMaxPending\""), 'default cap 10');
+  assert(html.includes("Math.min(20,Math.max(1,Math.trunc(n))") || html.includes('clamp('), 'rush options are clamped to 1..20');
+  assert(html.includes("taskEngineAll('rush','start',params)"), 'modal passes params to orchestrator');
+  assert(html.includes("action==='start'?params:{}"), 'orchestrator sends start params in request body');
   const gs = read('windows/gui-server.mjs');
-  assert(gs.includes("'/api/task-rush/start'") && gs.includes('taskEngineAll'), 'rush one-click endpoints');
-  assert(gs.includes('/api/console/config') && gs.includes('patchSharedConfig') && gs.includes('cleanSchedules'), 'console config endpoints');
-  assert(gs.includes('consoleProxy'), 'instance API proxy for xlsx parsing / login / run');
-  const sched = read('naver-api/src/scheduler.mjs');
-  assert(sched.includes("mode: s.mode === 'rush'") && sched.includes('rushStart') && sched.includes('rushStop'), 'scheduler drives rush mode');
-  const bs = read('naver-api/src/batch-scheduler.mjs');
-  assert(bs.includes('getEffectiveBatchSchedules') && bs.includes('batchSchedules') && bs.includes('runBatchScheduleById'), 'multiple batch schedules backend');
-  const tp = read('naver-api/src/task-platform.mjs');
-  assert(tp.includes('不再领取新任务，已领取的任务提交完成后退出'), 'autoStop drains taken tasks');
+  assert(gs.includes('maxPending: Number(params.maxPending) || 10'), 'GUI server forwards maxPending to instances');
+  const consoleHtml = read('naver-api/console/index.html');
+  assert(consoleHtml.includes('id="rushMaxPending"') && consoleHtml.includes('value="10"'), 'instance console exposes cap input default 10');
+  assert(consoleHtml.includes("{target,intervalMs,maxPending,takeConcurrency,submitConcurrency,pageParallel}"), 'instance console sends maxPending');
+  // 三、标签栏：左右滚动按钮、滚轮横滑、全部标签搜索菜单、批量打开静默创建
+  const shell = read('windows/gui/shell.html');
+  for (const id of ['tabLeft', 'tabRight', 'allTabsBtn', 'tabMenu', 'tmSearch', 'tabs']) {
+    assert(shell.includes('id="' + id + '"'), 'shell tab bar element ' + id);
+  }
+  assert(shell.includes("addEventListener('wheel'") && shell.includes('scrollLeft+='), 'horizontal wheel scrolling');
+  assert(shell.includes('scrollBy') && shell.includes('smooth'), 'arrow buttons scroll tabs');
+  assert(shell.includes('ensureActiveVisible'), 'active tab kept in view');
+  assert(shell.includes("{silent:true}"), 'batch open creates tabs silently before one render');
+  assert(shell.includes('renderMenu') && shell.includes('tmSearch'), 'searchable all-tabs menu');
 });

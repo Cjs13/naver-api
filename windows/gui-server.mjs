@@ -21,7 +21,7 @@ const logoFile = join(here, 'gui', 'logo.b64');
 const stateDir = join(root, '.windows');
 const tokenFile = join(stateDir, 'gui-token.txt');
 const logFile = join(stateDir, 'gui-server.log');
-const VERSION = 'V11.9 内置浏览器版';
+const VERSION = 'V11.10 内置浏览器版';
 
 export const DEFAULT_GUI_PORT = 18090;
 
@@ -160,8 +160,9 @@ async function taskEngineAll(engine, action, params = {}) {
           ? {
             target: Number(params.target) || 0,
             intervalMs: Number(params.intervalMs) || 0,
+            maxPending: Number(params.maxPending) || 10,
             takeConcurrency: Number(params.takeConcurrency) || 1,
-            submitConcurrency: Number(params.submitConcurrency) || 5,
+            submitConcurrency: Number(params.submitConcurrency) || 10,
             pageParallel: params.pageParallel !== false,
           }
           : {target: Number(params.target) || 0, intervalMs: Number(params.intervalMs) || 0})

@@ -48,7 +48,7 @@ find "$DST/.windows" -type f \( -name "*.log" -o -name "*.meta" -o -name "*.pid"
 rm -rf "$DST/.windows/gui-browser-profile" "$DST/.windows/gui-consoles-profile" 2>/dev/null || true
 
 echo "=== 写入版本号 ==="
-echo "NaverAPI-Embedded-V11.9" > "$DST/.version"
+echo "NaverAPI-Embedded-V11.10" > "$DST/.version"
 
 echo "=== 结果 ==="
 du -sh "$DST"

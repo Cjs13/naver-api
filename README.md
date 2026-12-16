@@ -23,6 +23,8 @@ V11.8 补充：狂抢任务新增**领取任务线程控制** `takeConcurrency`�
 
 V11.9 补充：**总控台集中化**。「快速操作」改三行排版（实例控制 4 按钮 / 任务循环 4 按钮 / 设置弹窗 4 按钮），新增 `/api/task-rush/start|stop` 对所有运行中实例一键启停狂抢任务；`taskEngineAll()` 泛化编排自动循环与狂抢。**点停止后不再领取新任务，已领取任务全部提交完成才退出**：`autoStop()` 只阻止下一轮领取，`taskSubmitAll()` 不再因 `runnerStop` 中断，`rushStop()` 原本已 drain 在途任务，定时任务到停止时间同样遵循。新增 `/api/console/*` 端点：`config`（一次性读共享配置/实例/默认参数）、`settings`、`shared-headers`、`scheduler`、`schedules`、`sync-now`、`shared-config/clear`、`shared-headers/clear` 与通用 `proxy`；总控台直接读写 `dataRoot/_shared-config.json` 与 `_shared-session-headers.json`，配置不依赖实例运行即对所有实例（含以后新建）生效。四个弹窗分别迁移「接口设置」「系统设置·定时任务」「系统设置·批量查询定时任务」「多实例同步」全部功能。后端 `scheduler.mjs` 增 `mode`（`auto`/`rush`，勾选二选一，签名含 mode，状态暴露 mode）；`batch-scheduler.mjs` 增 `batchSchedules` 数组多任务（`setBatchSchedulesConfig`/`getEffectiveBatchSchedules`/`runBatchScheduleById`，每任务独立 firedKey/runner/lastRun），`store.mjs` 的 `setSharedConfig` 保留该数组；`server.mjs` 增 `PUT /api/batch-schedules`、`POST /api/batch-schedulers/run`。
 
+V11.10 补充：①修复总控台在设置弹窗内点删除/确认时确认框被弹窗遮挡：`#mask` z-index 80、`#exitMask` 85，高于功能弹窗 `panelMask` 的 50，toast 提到 95。②狂抢任务在途上限可配置且默认改为 **10**（`RUSH_DEFAULT_MAX_PENDING = 10`，1~20）：实例控制台新增「在途上限（狂抢）」输入（默认 10）、提交并发默认同步为 10；总控台「⚡ 开启狂抢任务」改为参数弹窗（在途上限/领取线程/提交并发/目标数量/任务间隔/多页并发加速，记住上次设置），`taskEngineAll` 启动时把参数 POST 给各实例（`gui-server` 转发 `maxPending`）。③壳页标签栏支持多实例：标签区改为独立横向滚动容器，新增「‹ / ›」左右滚动按钮、鼠标滚轮横向滑动、新开/激活标签自动滚入视野；新增「☰ 全部 N」下拉菜单可搜索实例名称或端口并点击跳转；`open-tabs` 一次打开几十个实例时先静默创建再统一重绘，避免重复渲染卡顿。
+
 ---
 
 ## 快速开始

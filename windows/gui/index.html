@@ -44,11 +44,18 @@ tbody tr:hover{background:#fafcff}
 .muted{color:var(--muted);font-size:12px}
 .mask{position:fixed;inset:0;background:rgba(15,25,45,.45);display:none;align-items:center;justify-content:center;z-index:50}
 .mask.show{display:flex}
+/* 确认框与退出确认必须始终盖在功能弹窗（同为基础 .mask）之上 */
+#mask{z-index:80}
+#exitMask{z-index:85}
+#rushMask{z-index:55}
+.rgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:4px 0 18px}
+.chkline{display:flex;align-items:center;gap:7px;font-size:13px;grid-column:1/-1;cursor:pointer;user-select:none}
+.chkline input{width:auto;min-width:0;height:auto}
 .modal{background:#fff;border-radius:14px;padding:24px;max-width:430px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,.25)}
 .modal h3{margin:0 0 10px;font-size:17px}
 .modal p{margin:0 0 18px;color:#586273;line-height:1.6}
 .modal .row{justify-content:flex-end}
-.toast{position:fixed;right:22px;bottom:22px;z-index:60;display:flex;flex-direction:column;gap:8px}
+.toast{position:fixed;right:22px;bottom:22px;z-index:95;display:flex;flex-direction:column;gap:8px}
 .toast div{background:#1f2733;color:#fff;padding:11px 16px;border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.2);font-size:13px;max-width:360px}
 .toast div.err{background:#b42525}.toast div.ok{background:#0d8a48}
 .head-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
@@ -168,6 +175,20 @@ tbody tr:hover{background:#fafcff}
   <h3>关闭总控台</h3>
   <p id="exitMsg"></p>
   <div class="row"><button class="ghost" id="exitCancel">取消</button><button class="danger" id="exitOk">一键关闭全部实例</button></div>
+</div></div>
+<!-- 狂抢任务启动参数：对所有运行中实例生效 -->
+<div class="mask" id="rushMask"><div class="modal" style="max-width:540px">
+  <h3>开启狂抢任务</h3>
+  <p>对所有<b>运行中</b>的实例开启狂抢任务；先领取的任务优先提交（FIFO），在途任务达到上限后暂停领取，等待提交完成释放名额。各实例需先在任务平台登录。</p>
+  <div class="rgrid">
+    <div class="field"><label>在途上限（1~20）</label><input id="rmMaxPending" type="number" min="1" max="20" value="10"></div>
+    <div class="field"><label>领取线程（1~20）</label><input id="rmTake" type="number" min="1" max="20" value="1"></div>
+    <div class="field"><label>提交并发（1~20）</label><input id="rmSubmit" type="number" min="1" max="20" value="10"></div>
+    <div class="field"><label>目标数量（0=不限）</label><input id="rmTarget" type="number" min="0" max="100000" value="0"></div>
+    <div class="field"><label>任务间隔（秒）</label><input id="rmInterval" type="number" min="0" max="600" value="0"></div>
+    <label class="chkline"><input type="checkbox" id="rmPageParallel" checked> 多页并发加速（同一任务多个页面一次并发提交）</label>
+  </div>
+  <div class="row"><button class="ghost" id="rmCancel">取消</button><button class="danger" id="rmOk">确认开启</button></div>
 </div></div>
 <!-- V11.9 功能弹窗：接口设置 / 定时任务 / 账号同步登录 / 批量查询定时任务 -->
 <div class="mask" id="panelMask"><div class="panel">
@@ -354,11 +375,11 @@ $('stopAllBtn').onclick=()=>confirmBox('停止全部实例','确认停止<b>所�
 $('cleanAllBtn').onclick=()=>confirmBox('清除全部数据','⚠️ 确认清除<b>所有实例</b>的数据？所有配置、Token、Cookie、任务缓存将被<b>永久删除且无法恢复</b>！',async()=>{
   try{const d=await api('/api/clean-all',{},'POST');log('清除全部: '+(d.result||[]).length+' 个实例','ok');toast('已清除全部数据','ok');await load()}catch(e){toast('失败: '+e.message,'err')}});
 // ===== 一键开启 / 停止所有实例的「自动循环」或「狂抢任务」=====
-async function taskEngineAll(engine,action){
+async function taskEngineAll(engine,action,params={}){
   const label=(action==='start'?'开启':'停止')+(engine==='rush'?'狂抢任务':'自动循环');
   toast('正在'+label+'（所有实例）...');
   try{
-    const d=await api('/api/task-'+engine+'/'+action,{},'POST');const r=d.result||{};
+    const d=await api('/api/task-'+engine+'/'+action,action==='start'?params:{},'POST');const r=d.result||{};
     const bad=(r.results||[]).filter(x=>!x.ok);
     log(label+'全部: 成功 '+r.success+' / '+r.total+(bad.length?'，失败 '+bad.length:''),bad.length?'err':'ok');
     if(bad.length)log(bad.map(x=>x.instance+': '+x.message).join('\n'),'err');
@@ -368,7 +389,37 @@ async function taskEngineAll(engine,action){
 }
 $('autoStartAllBtn').onclick=()=>confirmBox('开启自动循环','对所有<b>运行中</b>的实例开启任务平台自动循环（目标数量 0 = 持续循环）。各实例需先在任务平台登录，否则该实例会返回未登录错误。',()=>taskEngineAll('auto','start'));
 $('autoStopAllBtn').onclick=()=>confirmBox('停止自动循环','对所有运行中实例发送停止指令：<b>不再领取新任务</b>，已领取的任务全部提交完成后才退出。',()=>taskEngineAll('auto','stop'));
-$('rushStartAllBtn').onclick=()=>confirmBox('开启狂抢任务','对所有<b>运行中</b>的实例开启狂抢任务（领取线程 1、提交并发 5、多页并发加速、在途上限 5）。各实例需先在任务平台登录。',()=>taskEngineAll('rush','start'));
+function openRushDialog(){
+  // 回填上次设置，默认在途上限 10 / 提交并发 10 / 领取线程 1 / 多页并发加速。
+  try{
+    const saved=JSON.parse(localStorage.getItem('naver_gui_rush')||'{}');
+    if(saved.maxPending)$('rmMaxPending').value=saved.maxPending;
+    if(saved.takeConcurrency)$('rmTake').value=saved.takeConcurrency;
+    if(saved.submitConcurrency)$('rmSubmit').value=saved.submitConcurrency;
+    if(saved.target!==undefined)$('rmTarget').value=saved.target;
+    if(saved.intervalSec!==undefined)$('rmInterval').value=saved.intervalSec;
+    if(saved.pageParallel!==undefined)$('rmPageParallel').checked=!!saved.pageParallel;
+  }catch{}
+  $('rushMask').classList.add('show');
+}
+$('rushStartAllBtn').onclick=openRushDialog;
+$('rmCancel').onclick=()=>$('rushMask').classList.remove('show');
+$('rushMask').onclick=(e)=>{if(e.target===$('rushMask'))$('rushMask').classList.remove('show')};
+$('rmOk').onclick=()=>{
+  const clamp=(v,min,max,d)=>{const n=Number(v);return Number.isFinite(n)?Math.min(max,Math.max(min,Math.trunc(n))):d};
+  const params={
+    maxPending:clamp($('rmMaxPending').value,1,20,10),
+    takeConcurrency:clamp($('rmTake').value,1,20,1),
+    submitConcurrency:clamp($('rmSubmit').value,1,20,10),
+    target:clamp($('rmTarget').value,0,100000,0),
+    intervalSec:clamp($('rmInterval').value,0,600,0),
+    pageParallel:$('rmPageParallel').checked,
+  };
+  params.intervalMs=params.intervalSec*1000;
+  try{localStorage.setItem('naver_gui_rush',JSON.stringify(params))}catch{}
+  $('rushMask').classList.remove('show');
+  taskEngineAll('rush','start',params);
+};
 $('rushStopAllBtn').onclick=()=>confirmBox('停止狂抢任务','对所有运行中实例发送停止指令：<b>不再抢新任务</b>，已在手的任务并发提交完成后才退出。',()=>taskEngineAll('rush','stop'));
 
 $('changeDirBtn').onclick=()=>{

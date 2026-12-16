@@ -5,8 +5,10 @@
 *{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;font:13px/1.5 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:var(--txt);background:var(--tabActive)}
 .app{display:flex;flex-direction:column;height:100vh}
 /* 标签栏（窗口最小化/最大化/关闭由 WebView2 原生标题栏提供，不再自绘一层） */
-.tabbar{height:38px;background:var(--bar2);display:flex;align-items:flex-end;padding:0 6px;gap:2px;flex:none;overflow-x:auto;overflow-y:hidden;user-select:none}
-.tabbar::-webkit-scrollbar{height:0}
+/* V11.10：实例很多（如 50 个）时标签可左右滚动、滚轮横滑，并可点「全部标签」搜索跳转 */
+.tabbar{height:38px;background:var(--bar2);display:flex;align-items:flex-end;padding:0 6px;gap:2px;flex:none;user-select:none;position:relative}
+.tabs{display:flex;align-items:flex-end;gap:2px;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;position:relative}
+.tabs::-webkit-scrollbar{height:0}
 .tab{display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;border-radius:8px 8px 0 0;background:var(--tab);color:#c7d0dd;cursor:pointer;min-width:96px;max-width:190px;flex:none;position:relative;top:1px}
 .tab.active{background:var(--tabActive);color:var(--txt);font-weight:600;height:31px}
 .tab .dot{width:7px;height:7px;border-radius:50%;background:#7ee2a8;flex:none}
@@ -18,6 +20,28 @@
 .tabbar .add:hover{background:rgba(255,255,255,.12)}
 .tabbar .brandlogo{width:26px;height:26px;border-radius:6px;object-fit:contain;background:#fff;margin:0 6px 5px 2px;flex:none;cursor:pointer}
 .tabbar .brandlogo:hover{outline:2px solid rgba(255,255,255,.35)}
+.tabbar .scrollbtn{width:24px;height:26px;border:none;background:rgba(255,255,255,.08);color:#e6edf7;cursor:pointer;border-radius:6px;font-size:16px;margin-bottom:2px;flex:none;display:grid;place-items:center;line-height:1}
+.tabbar .scrollbtn:hover{background:rgba(255,255,255,.2)}
+.tabbar .scrollbtn:disabled{opacity:.28;cursor:default;background:rgba(255,255,255,.04)}
+.tabbar .allbtn{height:26px;border:none;background:rgba(255,255,255,.1);color:#dbe5f3;cursor:pointer;border-radius:6px;font-size:12px;margin-bottom:2px;flex:none;display:flex;align-items:center;gap:4px;padding:0 8px;white-space:nowrap}
+.tabbar .allbtn:hover{background:rgba(255,255,255,.22)}
+.tabbar .allbtn .badge{background:rgba(255,255,255,.18);border-radius:8px;padding:0 5px;font-size:11px;min-width:16px;text-align:center}
+/* 全部标签下拉菜单（搜索 + 跳转） */
+.tabmenu{position:fixed;top:36px;right:88px;width:300px;max-height:64vh;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 40px rgba(0,0,0,.28);z-index:150;display:none;flex-direction:column;overflow:hidden}
+.tabmenu.show{display:flex}
+.tabmenu .tmhead{padding:8px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;background:#f7f9fd}
+.tabmenu .tmhead input{flex:1;height:28px;border:1px solid var(--line);border-radius:7px;padding:0 8px;font:12px/1.4 inherit;outline:none}
+.tabmenu .tmhead input:focus{border-color:var(--brand)}
+.tabmenu .tmcount{font-size:11px;color:var(--muted);white-space:nowrap}
+.tabmenu .tmlist{overflow:auto;max-height:calc(64vh - 46px);padding:4px}
+.tabmenu .tmitem{display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:7px;cursor:pointer;font-size:12.5px}
+.tabmenu .tmitem:hover{background:#eef3fd}
+.tabmenu .tmitem.active{background:#e3edff;font-weight:600;color:#1e4fd6}
+.tabmenu .tmitem .dot{width:7px;height:7px;border-radius:50%;background:#7aa2ff;flex:none}
+.tabmenu .tmitem.home .dot{background:#31b26a}
+.tabmenu .tmitem .tmlabel{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tabmenu .tmitem .tmurl{font-size:11px;color:var(--muted);flex:none}
+.tabmenu .tmempty{padding:18px;text-align:center;color:var(--muted);font-size:12px}
 /* 地址栏 */
 .addrbar{height:38px;background:var(--tabActive);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:0 10px;flex:none}
 .navbtn{width:26px;height:26px;border:none;background:transparent;color:#5b6675;cursor:pointer;border-radius:6px;font-size:15px}
@@ -32,11 +56,18 @@
 .viewport iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:none;background:#fff}
 .viewport iframe.active{display:block}
 .empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:14px}
-.toast{position:fixed;right:18px;bottom:18px;z-index:99;background:#1f2733;color:#fff;padding:10px 14px;border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.2);font-size:12.5px;display:none;max-width:360px}
+.toast{position:fixed;right:18px;bottom:18px;z-index:199;background:#1f2733;color:#fff;padding:10px 14px;border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.2);font-size:12.5px;display:none;max-width:360px}
 </style></head>
 <body>
 <div class="app">
-  <div class="tabbar" id="tabbar"><img class="brandlogo" id="brandLogo" src="__LOGO__" alt="Naver API" title="更改安装路径"><button class="add" id="addBtn" title="打开总控台">＋</button></div>
+  <div class="tabbar" id="tabbar">
+    <img class="brandlogo" id="brandLogo" src="__LOGO__" alt="Naver API" title="更改安装路径">
+    <button class="scrollbtn" id="tabLeft" title="向左滚动标签">‹</button>
+    <div class="tabs" id="tabs"></div>
+    <button class="scrollbtn" id="tabRight" title="向右滚动标签">›</button>
+    <button class="allbtn" id="allTabsBtn" title="查看全部标签（可搜索跳转）">☰ 全部 <span class="badge" id="tabCount">0</span></button>
+    <button class="add" id="addBtn" title="打开总控台">＋</button>
+  </div>
   <div class="addrbar">
     <button class="navbtn" id="backBtn" title="后退">‹</button>
     <button class="navbtn" id="fwdBtn" title="前进">›</button>
@@ -44,6 +75,10 @@
     <div class="addr"><span class="lock">◈</span><span class="url" id="urlText">—</span><span class="tag" id="portTag"></span></div>
   </div>
   <div class="viewport" id="viewport"><div class="empty" id="empty">加载中…</div></div>
+</div>
+<div class="tabmenu" id="tabMenu">
+  <div class="tmhead"><input id="tmSearch" placeholder="搜索实例名称 / 端口"><span class="tmcount" id="tmCount"></span></div>
+  <div class="tmlist" id="tmList"></div>
 </div>
 <div class="toast" id="toast"></div>
 <script>
@@ -58,14 +93,14 @@ function portOf(url){try{return new URL(url).port||'80'}catch{return ''}}
 
 function makeTab(title,url,opts={}){
   // 同名 URL 已存在则直接激活，避免重复标签
-  if(!opts.force){const exist=tabs.find(t=>t.url===url);if(exist){activate(exist.id);return exist}}
+  if(!opts.force){const exist=tabs.find(t=>t.url===url);if(exist){if(!opts.silent)activate(exist.id);return exist}}
   const id='t'+(++seq);
   const iframe=document.createElement('iframe');
   iframe.src=url;iframe.dataset.id=id;
   $('viewport').appendChild(iframe);
   const tab={id,title,url,iframe,home:!!opts.home,history:[url],hpos:0};
   tabs.push(tab);
-  renderTabs();activate(id);
+  if(!opts.silent){renderTabs();activate(id)}
   return tab;
 }
 function activate(id){
@@ -81,22 +116,53 @@ function closeTab(id){
   if(activeId===id)activate(tabs.length?tabs[tabs.length-1].id:null);
   else renderTabs();
 }
+function ensureActiveVisible(){
+  const box=$('tabs');const el=box.querySelector('.tab.active');if(!el)return;
+  const l=el.offsetLeft,r=l+el.offsetWidth;
+  if(l<box.scrollLeft)box.scrollLeft=Math.max(0,l-8);
+  else if(r>box.scrollLeft+box.clientWidth)box.scrollLeft=r-box.clientWidth+8;
+}
+function updateScrollBtns(){
+  const box=$('tabs');
+  const over=box.scrollWidth>box.clientWidth+1;
+  $('tabLeft').disabled=!over||box.scrollLeft<=0;
+  $('tabRight').disabled=!over||box.scrollLeft+box.clientWidth>=box.scrollWidth-1;
+}
 function renderTabs(){
-  const bar=$('tabbar');bar.innerHTML='';
-  const logo=document.createElement('img');logo.className='brandlogo';logo.id='brandLogo';logo.src=LOGO;logo.alt='Naver API';logo.title='更改安装路径';
-  logo.onclick=openChangeDir;
-  bar.appendChild(logo);
+  const box=$('tabs');box.innerHTML='';
   for(const t of tabs){
     const el=document.createElement('div');
     el.className='tab'+(t.id===activeId?' active':'')+(t.home?' home':'');
     el.innerHTML='<span class="dot"></span><span class="label" title="'+esc(t.url)+'">'+esc(t.title)+'</span>'+(t.home?'':'<span class="x" data-x="'+t.id+'">✕</span>');
     el.onclick=(e)=>{if(e.target.dataset.x)return;activate(t.id)};
-    bar.appendChild(el);
+    box.appendChild(el);
   }
-  const add=document.createElement('button');add.className='add';add.id='addBtn';add.title='打开总控台';add.textContent='＋';add.onclick=()=>{const h=tabs.find(t=>t.home);if(h)activate(h.id);else makeTab('总控台','/',{home:true})};
-  bar.appendChild(add);
-  bar.querySelectorAll('[data-x]').forEach(x=>x.onclick=(e)=>{e.stopPropagation();closeTab(x.dataset.x)});
+  box.querySelectorAll('[data-x]').forEach(x=>x.onclick=(e)=>{e.stopPropagation();closeTab(x.dataset.x)});
+  $('tabCount').textContent=tabs.length;
+  requestAnimationFrame(()=>{
+    ensureActiveVisible();updateScrollBtns();
+    if($('tabMenu').classList.contains('show'))renderMenu();
+  });
 }
+function renderMenu(){
+  const q=($('tmSearch').value||'').trim().toLowerCase();
+  const list=$('tmList');list.innerHTML='';
+  const items=tabs.filter(t=>!q||t.title.toLowerCase().includes(q)||t.url.toLowerCase().includes(q));
+  $('tmCount').textContent=items.length+' / '+tabs.length;
+  if(!items.length){list.innerHTML='<div class="tmempty">没有匹配的标签</div>';return}
+  for(const t of items){
+    const el=document.createElement('div');
+    el.className='tmitem'+(t.id===activeId?' active':'')+(t.home?' home':'');
+    el.innerHTML='<span class="dot"></span><span class="tmlabel">'+esc(t.title)+'</span><span class="tmurl">'+esc(t.home?'总控台':portOf(t.url))+'</span>';
+    el.title=t.url;
+    el.onclick=()=>{activate(t.id);closeMenu()};
+    list.appendChild(el);
+  }
+  const act=list.querySelector('.tmitem.active');
+  if(act)act.scrollIntoView({block:'nearest'});
+}
+function openMenu(){$('tabMenu').classList.add('show');$('tmSearch').value='';renderMenu();setTimeout(()=>$('tmSearch').focus(),0)}
+function closeMenu(){$('tabMenu').classList.remove('show')}
 function current(){return tabs.find(t=>t.id===activeId)}
 function updateAddr(){
   const t=current();
@@ -118,9 +184,11 @@ window.addEventListener('message',(e)=>{
   if(d.type==='open-tabs'){
     const urls=Array.isArray(d.urls)?d.urls:[];
     if(!urls.length){toast('没有运行中的实例');return}
-    let first=null;
-    for(const u of urls){const t=makeTab('实例 '+portOf(u),u);if(!first)first=t}
-    toast('已打开 '+urls.length+' 个实例标签');
+    // 批量创建标签时先不逐个重绘，最后统一激活/滚动一次，几十个实例也不卡。
+    let first=null,last=null;
+    for(const u of urls){const t=makeTab('实例 '+portOf(u),u,{silent:true});if(t){if(!first)first=t;last=t}}
+    if(last)activate(last.id);else renderTabs();
+    toast('已打开 '+urls.length+' 个实例标签，可点「☰ 全部」搜索或左右滚动查看');
   }else if(d.type==='open-tab'&&d.url){
     const t=makeTab('实例 '+portOf(d.url),d.url);
     toast('已打开实例 '+portOf(d.url));
@@ -161,6 +229,22 @@ function appExit(){
 $('backBtn').onclick=()=>{const t=current();if(t&&t.hpos>0){t.hpos--;t.url=t.history[t.hpos];t.iframe.src=t.url;renderTabs();updateAddr()}};
 $('fwdBtn').onclick=()=>{const t=current();if(t&&t.hpos<t.history.length-1){t.hpos++;t.url=t.history[t.hpos];t.iframe.src=t.url;renderTabs();updateAddr()}};
 $('reloadBtn').onclick=()=>{const t=current();if(t){t.iframe.src=t.url;toast('已刷新')}};
+
+// 标签栏滚动：左右按钮、鼠标滚轮横向滑动、窗口缩放时刷新按钮状态
+$('tabLeft').onclick=()=>{$('tabs').scrollBy({left:-Math.max(200,$('tabs').clientWidth*0.6),behavior:'smooth'})};
+$('tabRight').onclick=()=>{$('tabs').scrollBy({left:Math.max(200,$('tabs').clientWidth*0.6),behavior:'smooth'})};
+$('tabs').addEventListener('scroll',updateScrollBtns);
+$('tabs').addEventListener('wheel',(e)=>{
+  const box=$('tabs');
+  if(box.scrollWidth>box.clientWidth+1){e.preventDefault();box.scrollLeft+=(e.deltaY||e.deltaX)}
+},{passive:false});
+window.addEventListener('resize',()=>{updateScrollBtns();ensureActiveVisible()});
+$('brandLogo').onclick=openChangeDir;
+$('addBtn').onclick=()=>{const h=tabs.find(t=>t.home);if(h)activate(h.id);else makeTab('总控台','/',{home:true})};
+$('allTabsBtn').onclick=(e)=>{e.stopPropagation();if($('tabMenu').classList.contains('show'))closeMenu();else openMenu()};
+$('tmSearch').oninput=renderMenu;
+document.addEventListener('click',(e)=>{if(!$('tabMenu').contains(e.target)&&!$('allTabsBtn').contains(e.target))closeMenu()});
+document.addEventListener('keydown',(e)=>{if(e.key==='Escape')closeMenu()});
 
 // 初始：总控台标签
 makeTab('总控台','/',{home:true});
