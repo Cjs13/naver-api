@@ -21,7 +21,7 @@ const logoFile = join(here, 'gui', 'logo.b64');
 const stateDir = join(root, '.windows');
 const tokenFile = join(stateDir, 'gui-token.txt');
 const logFile = join(stateDir, 'gui-server.log');
-const VERSION = 'V11.10 内置浏览器版';
+const VERSION = 'V11.11 内置浏览器版';
 
 export const DEFAULT_GUI_PORT = 18090;
 
@@ -155,7 +155,7 @@ async function taskEngineAll(engine, action, params = {}) {
     }
     try {
       // 狂抢任务启动参数与实例控制台默认值一致，可在总控台按需传入。
-      const startBody = action === 'start'
+      const reqBody = action === 'start'
         ? (engine === 'rush'
           ? {
             target: Number(params.target) || 0,
@@ -166,11 +166,11 @@ async function taskEngineAll(engine, action, params = {}) {
             pageParallel: params.pageParallel !== false,
           }
           : {target: Number(params.target) || 0, intervalMs: Number(params.intervalMs) || 0})
-        : {};
+        : (params.roundRobinRetry === undefined ? {} : {roundRobinRetry: Boolean(params.roundRobinRetry)});
       const res = await fetch(`http://127.0.0.1:${it.port}/api/task/${engine}/${action}`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},
-        body: JSON.stringify(startBody),
+        body: JSON.stringify(reqBody),
         signal: AbortSignal.timeout(15000),
       });
       let j = {};
@@ -187,6 +187,40 @@ async function taskEngineAll(engine, action, params = {}) {
   }
   const success = results.filter((r) => r.ok).length;
   return {engine, action, total: targets.length, success, failed: results.length - success, results};
+}
+
+// ===== V11.11 停止收尾：汇总所有实例的 drain 状态，供总控台非阻塞提示轮询 =====
+async function taskDrainAll(action, params = {}) {
+  // 全新安装时 .windows/instances 尚未创建，视为「没有实例」，避免提示轮询报错。
+  let rows;
+  try { rows = await stateInstances(); }
+  catch { return {total: 0, active: 0, remaining: 0, results: []}; }
+  const targets = rows.filter((x) => x.running && x.hasToken);
+  const results = [];
+  for (const it of targets) {
+    let token = '';
+    try { token = readFileSync(join(it.dataRoot, it.instance, 'admin-token.txt'), 'utf8').trim(); } catch {}
+    if (!token) { results.push({instance: it.instance, ok: false, message: '无法读取管理员 Token'}); continue; }
+    try {
+      const sub = action === 'config' ? '/api/task/drain/config' : '/api/task/drain/status';
+      const res = await fetch(`http://127.0.0.1:${it.port}${sub}`, {
+        method: action === 'config' ? 'POST' : 'GET',
+        headers: {'Authorization': 'Bearer ' + token, ...(action === 'config' ? {'Content-Type': 'application/json'} : {})},
+        ...(action === 'config' ? {body: JSON.stringify({roundRobinRetry: Boolean(params.roundRobinRetry)})} : {}),
+        signal: AbortSignal.timeout(8000),
+      });
+      let j = {}; try { j = await res.json(); } catch {}
+      results.push({instance: it.instance, ok: Boolean(res.ok), drain: j.drain || j});
+    } catch (e) {
+      results.push({instance: it.instance, ok: false, message: e?.message || String(e)});
+    }
+  }
+  return {
+    total: targets.length,
+    active: results.filter((x) => x.drain && x.drain.active).length,
+    remaining: results.reduce((n, x) => n + (Number(x.drain?.remaining) || 0), 0),
+    results,
+  };
 }
 
 // ===== V11.9 总控台弹窗：直接读写全局共享配置（不依赖任何实例在运行）=====
@@ -431,7 +465,8 @@ export function createGuiServer({
 
       // 无 body 的动作端点（启动/停止/清除全部）也接受 GET：前端空 body 会走 GET，兼容之。
       const noBodyActions = new Set(['/api/start-all', '/api/stop-all', '/api/clean-all',
-        '/api/task-auto/start', '/api/task-auto/stop', '/api/task-rush/start', '/api/task-rush/stop']);
+        '/api/task-auto/start', '/api/task-auto/stop', '/api/task-rush/start', '/api/task-rush/stop',
+        '/api/task-drain/status']);
       if (req.method !== 'POST' && !(req.method === 'GET' && noBodyActions.has(path))) {
         return json(res, 405, {ok: false, error: 'METHOD_NOT_ALLOWED'});
       }
@@ -491,6 +526,11 @@ export function createGuiServer({
       if (path === '/api/task-rush/start' || path === '/api/task-rush/stop') {
         const action = path.endsWith('/start') ? 'start' : 'stop';
         const r = await serialize(() => taskEngineAll('rush', action, body));
+        return json(res, 200, {ok: true, result: r});
+      }
+      // V11.11 停止收尾提示：汇总各实例 drain 状态 / 动态切换「轮循重试」。
+      if (path === '/api/task-drain/status' || path === '/api/task-drain/config') {
+        const r = await serialize(() => taskDrainAll(path.endsWith('/config') ? 'config' : 'status', body));
         return json(res, 200, {ok: true, result: r});
       }
 

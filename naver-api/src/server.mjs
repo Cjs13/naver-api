@@ -15,6 +15,7 @@ import {transportInfo} from './naver.mjs';
 import {
   taskStatus, taskLogin, taskLogout, taskList, taskTake, taskFetchPage, taskSubmitPage, taskSubmitAll,
   taskQueryStats, autoStatus, autoStart, autoStop, rushStatus, rushStart, rushStop,
+  drainStatus, setDrainRoundRobin,
   batchAccountQuery,
 } from './task-platform.mjs';
 import {parseAccountsXlsx, buildResultXlsx, buildExportFilename} from './account-xlsx.mjs';
@@ -358,7 +359,24 @@ app.post('/api/task/auto/start', {
     },
   },
 }, async (req) => autoStart(req.body));
-app.post('/api/task/auto/stop', async () => autoStop());
+// 停止指令可带「轮循重试」开关；停止后由 drain 引擎把任务表提交到 0 才真正停止。
+const drainStopSchema = {
+  body: {
+    type: 'object', additionalProperties: false,
+    properties: {roundRobinRetry: {type: 'boolean', default: true}},
+  },
+};
+app.post('/api/task/auto/stop', drainStopSchema, async (req) => autoStop(req.body || {}));
+app.get('/api/task/drain/status', async () => ({ok: true, drain: drainStatus()}));
+app.post('/api/task/drain/config', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false,
+      properties: {roundRobinRetry: {type: 'boolean'}},
+      required: ['roundRobinRetry'],
+    },
+  },
+}, async (req) => ({ok: true, drain: setDrainRoundRobin(req.body.roundRobinRetry)}));
 
 // 狂抢任务：领取与提交并行，先领取的任务优先提交（FIFO），可配置提交并发与多页并发加速。
 app.get('/api/task/rush/status', async () => rushStatus());
@@ -377,7 +395,7 @@ app.post('/api/task/rush/start', {
     },
   },
 }, async (req) => rushStart(req.body));
-app.post('/api/task/rush/stop', async () => rushStop());
+app.post('/api/task/rush/stop', drainStopSchema, async (req) => rushStop(req.body || {}));
 
 // ===== 定时任务调度（按指定日期时间一次性自动启动/停止自动循环）=====
 app.get('/api/scheduler', async () => ({config: getSchedulerConfig(), status: schedulerStatus()}));

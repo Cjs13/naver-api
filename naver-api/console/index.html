@@ -93,6 +93,12 @@ pre{background:#111827;color:#e5e7eb;padding:16px;border-radius:10px;overflow:au
     <div id="content"></div>
   </main>
 </div>
+<div id="drainNotice" class="hidden" style="position:fixed;right:22px;bottom:76px;z-index:100;max-width:350px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.18);padding:16px 18px">
+  <div style="font-weight:700;margin-bottom:6px">⏳ 停止收尾中</div>
+  <div id="drainNoticeText" style="font-size:13px;line-height:1.6">正在提交已领取的任务…</div>
+  <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="drainRoundRobin" checked style="width:auto"> 轮循重试</label>
+  <div class="muted" style="font-size:12px;margin-top:6px">取消勾选后，一直失败的任务不再轮循重试。提示不阻塞操作，提交完自动关闭。</div>
+</div>
 <script>
 const TKEY='naver_api_admin_token';
 // 服务端在本页注入了当前实例的管理员 Token，打开即自动登录，无需手动粘贴。
@@ -281,22 +287,16 @@ async function renderSettings(){
         <div class="muted" style="margin-top:8px">回退请求头（共享未启用时使用）：${Object.keys(sh.fallback||{}).length} 个字段${Object.keys(sh.fallback||{}).length?'（'+esc(Object.keys(sh.fallback).join(', '))+'）':''}</div>
       </div>
 
-      <div style="border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:18px">
-        <h3 style="margin-top:0">一键同步配置到所有实例（V10）</h3>
-        <div class="note" style="margin-bottom:10px">把本实例的<b>接口设置 + 定时任务 + 批量查询定时任务 + 请求头</b>作为统一配置写入共享，其它实例（含以后新建的）立即生效，不用逐个填写。也可在左侧「多实例同步」里操作。</div>
-        <div class="row"><button class="btn" id="syncNowBtn">同步本实例 → 全部实例</button><span class="muted" id="syncNowHint"></span></div>
-      </div>
-
       <label>从浏览器快速粘贴（DevTools → 右键请求 → Copy as cURL）</label>
       <textarea id="curlInput" rows="3" placeholder="curl 'https://search.shopping.naver.com/ns/v1/search/paged-composite-cards' -H 'cookie: ...' -H 'user-agent: ...' -H 'x-nstore-pagesession-id: ...'"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn ghost" id="parseBtn">解析并填入</button><span class="muted" id="parseHint">也支持直接粘贴多行 Key: Value 请求头；自动过滤无效字段并转成小写键名</span></div>
       <label style="margin-top:14px">本实例请求头（仅「未启用共享」时生效；JSON 对象，至少含 Cookie / User-Agent / X-NStore-PageSession-Id）</label>
       <textarea id="headers" rows="8" placeholder='{"cookie":"...","user-agent":"...","x-nstore-pagesession-id":"..."}'>${esc(JSON.stringify(s.settings.sessionHeaders||{},null,2))}</textarea>
-      <div class="row" style="margin-top:12px"><div style="width:220px"><label>代理（可选）</label><input id="proxy" value="${esc(s.settings.proxy||'')}" placeholder="http://127.0.0.1:7890"></div>
-      <div style="width:130px"><label>缓存分钟</label><input id="cacheMinutes" type="number" min="0" max="10080" value="${s.settings.cacheMinutes}"></div>
-      <div style="width:130px"><label>每分钟限流</label><input id="rateLimit" type="number" min="1" max="10000" value="${s.settings.rateLimit}"></div>
-      <div style="width:130px"><label>最大页数</label><input id="maxPages" type="number" min="1" max="100" value="${s.settings.maxPages}"></div></div>
-      <label style="margin-top:16px"><input type="checkbox" id="demo" ${s.settings.demo?'checked':''} style="width:auto;margin-right:8px">演示数据模式（未配置会话时也能立即调试接口，返回明确标记为 demo 的示例数据）</label>
+      <input id="proxy" type="hidden" value="${esc(s.settings.proxy||'')}">
+      <input id="cacheMinutes" type="hidden" value="${s.settings.cacheMinutes??0}">
+      <input id="rateLimit" type="hidden" value="${s.settings.rateLimit??60}">
+      <input id="maxPages" type="hidden" value="${s.settings.maxPages??10}">
+      <input type="checkbox" id="demo" ${s.settings.demo?'checked':''} style="display:none">
       <div class="row" style="margin-top:16px"><button class="btn" id="saveBtn">保存本实例设置</button></div>`;
 
     const setSharedState=(enabled,count)=>{
@@ -347,12 +347,6 @@ async function renderSettings(){
         :`已填入 ${r.count} 个字段，三个必需字段齐全，可以保存`;
       toast(r.missing.length?'已解析，但有字段缺失':'已解析并填入');
     };
-    $('syncNowBtn').onclick=async()=>{
-      try{const r=await api('/sync-now',{method:'POST'});
-        $('syncNowHint').innerHTML='<span class="tag ok">已同步（来源 '+esc(r.instance)+'）</span>';
-        toast('已同步到所有实例');
-      }catch(e){$('syncNowHint').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';toast('同步失败：'+e.message);}
-    };
     $('saveBtn').onclick=async()=>{
       let headers;try{headers=JSON.parse($('headers').value||'{}');}catch{toast('请求头不是合法 JSON');return;}
       try{
@@ -376,7 +370,7 @@ function taskLog(msg,type){
 }
 function taskLogHtml(){
   if(!taskState.logs.length)return '<div class="muted">暂无记录</div>';
-  return taskState.logs.map(l=>'<div style="padding:4px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join('');
+  return taskState.logs.slice(0,2).map(l=>'<div style="padding:4px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join('');
 }
 
 async function refreshTaskState(){
@@ -402,8 +396,7 @@ function renderTask(){
       <div id="taskProgress" style="margin-top:14px"></div>
     </div>
     <div class="card"><h3>4. 自动循环 / 狂抢任务</h3>
-      <div class="row"><div style="width:150px"><label>目标数量</label><input id="autoTarget" type="number" min="0" max="100000" value="0" placeholder="0=不限"></div>
-      <div style="width:160px"><label>任务间隔（秒）</label><input id="autoInterval" type="number" min="0" max="600" value="0"></div>
+      <div class="row"><input id="autoTarget" type="hidden" value="0"><input id="autoInterval" type="hidden" value="0">
       <div style="width:150px"><label>在途上限（狂抢）</label><input id="rushMaxPending" type="number" min="1" max="20" value="10" title="手上未提交完成的任务达到该数量时暂停抢任务，默认 10，可调 1~20"></div>
       <div style="width:150px"><label>领取线程（狂抢）</label><input id="rushTakeConcurrency" type="number" min="1" max="20" value="1" title="同时抢任务的线程数，默认 1，可调 1~20；在途上限由左侧「在途上限」控制"></div>
       <div style="width:150px"><label>提交并发（狂抢）</label><input id="rushConcurrency" type="number" min="1" max="20" value="10" title="同时提交的任务数，默认与在途上限 10 一致，可调 1~20"></div>
@@ -574,14 +567,14 @@ async function runTaskPages(){
   $('taskProgress').innerHTML='<span class="muted">正在按列表逐项提交...</span>';
   try{
     const r=await api('/task/submit/all',{method:'POST'});
-    const rows=(r.results||[]).map(x=>{
+    const rows=(r.results||[]).slice(0,2).map(x=>{
       const pages=(x.pages||[]).map(p=>'第 '+p.page+' 页 <span class="tag '+(p.taskComplete?'ok':p.pageComplete?'':'err')+'">'+esc(p.desc||p.result||'OK')+'</span>').join(' · ');
       return '<div style="padding:8px 0;border-bottom:1px solid var(--line)"><strong>'+esc(x.taskId)+'</strong> '
         +'<span class="tag '+(x.taskComplete?'ok':'err')+'">'+(x.taskComplete?'task complete':(x.error?'失败':'未完成'))+'</span>'
         +(x.error?' <span class="muted">'+esc(x.error)+'</span>':'')
         +(pages?'<div class="muted" style="margin-top:4px">'+pages+'</div>':'')+'</div>';
     }).join('');
-    $('taskProgress').innerHTML='<div class="muted" style="margin-bottom:8px">列表 '+r.total+' 个，完成 '+r.completed+' 个</div>'+(rows||'<span class="muted">无结果</span>');
+    $('taskProgress').innerHTML='<div class="muted" style="margin-bottom:8px">列表 '+r.total+' 个，完成 '+r.completed+' 个 · 仅显示最近 2 条日志</div>'+(rows||'<span class="muted">无结果</span>');
     taskLog('列表提交完成：'+r.completed+' / '+r.total);
     toast('已处理 '+r.total+' 个任务，完成 '+r.completed+' 个');
     await loadTaskList();
@@ -590,6 +583,39 @@ async function runTaskPages(){
 }
 
 let autoTimer=null,autoWasRunning=false,rushWasRunning=false;
+
+// ===== V11.11 停止收尾提示：非阻塞浮层，显示任务表未提交任务数，提交完自动关闭 =====
+let drainTimer=null;
+function drainNoticeState(d){
+  if(!d||!d.active)return;
+  const box=$('drainNotice');if(!box)return;
+  box.classList.remove('hidden');
+  $('drainNoticeText').innerHTML='任务表还有 <b>'+Number(d.remaining||0)+'</b> 个未提交任务，'
+    +'正在按领取时间从早到晚提交（第 '+Number(d.round||0)+' 轮，单任务最多重试 3 次）';
+  const cb=$('drainRoundRobin');
+  if(cb&&document.activeElement!==cb)cb.checked=Boolean(d.roundRobinRetry);
+}
+function hideDrainNotice(){
+  const box=$('drainNotice');if(box)box.classList.add('hidden');
+  if(drainTimer){clearInterval(drainTimer);drainTimer=null;}
+}
+function startDrainNotice(d){
+  drainNoticeState(d);
+  if(drainTimer)clearInterval(drainTimer);
+  drainTimer=setInterval(async()=>{
+    try{
+      const r=await api('/task/drain/status');
+      const st=r.drain||r;
+      if(!st.active){hideDrainNotice();return;}
+      drainNoticeState(st);
+    }catch{}
+  },1000);
+}
+$('drainRoundRobin').onchange=async()=>{
+  try{await api('/task/drain/config',{method:'POST',body:JSON.stringify({roundRobinRetry:$('drainRoundRobin').checked})});}
+  catch(e){toast('设置轮循重试失败：'+e.message);}
+};
+
 function ensureAutoPolling(){
   if(autoTimer)clearInterval(autoTimer);
   autoTimer=setInterval(()=>{
@@ -623,7 +649,7 @@ function paintAuto(s){
   if(!s){box.innerHTML='<span class="muted">未启动</span>';return;}
   const state=s.running?'<span class="tag ok">运行中</span>':'<span class="tag warn">已停止</span>';
   const target=s.target>0?s.target:'不限';
-  const logs=s.logs.length?s.logs.slice(0,40).map(l=>'<div style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join(''):'<span class="muted">暂无运行日志</span>';
+  const logs=s.logs.length?s.logs.slice(0,2).map(l=>'<div style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join(''):'<span class="muted">暂无运行日志</span>';
   box.innerHTML='<div class="grid">'
     +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
     +'<div class="stat"><div class="k">完成 / 目标</div><div class="v">'+s.completed+' / '+target+'</div></div>'
@@ -636,7 +662,7 @@ function paintRush(s){
   const state=s.running?'<span class="tag ok">狂抢运行中</span>':'<span class="tag">未运行</span>';
   const wait=s.waiting?'<span class="tag warn">已达上限，等待提交释放名额</span>':'';
   const target=s.target>0?s.target:'不限';
-  const logs=s.logs.length?s.logs.slice(0,40).map(l=>'<div style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join(''):'<span class="muted">暂无运行日志</span>';
+  const logs=s.logs.length?s.logs.slice(0,2).map(l=>'<div style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join(''):'<span class="muted">暂无运行日志</span>';
   box.innerHTML='<div class="grid">'
     +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
     +'<div class="stat"><div class="k">在途任务 / 上限</div><div class="v">'+s.pending+' / '+s.maxPending+'</div></div>'
@@ -660,9 +686,16 @@ async function startAuto(){
   finally{btn.disabled=false;btn.textContent='启动自动循环';}
 }
 async function stopAuto(){
+  const rr=$('drainRoundRobin')?$('drainRoundRobin').checked:true;
+  const body=JSON.stringify({roundRobinRetry:rr});
   try{
-    const [s,rs]=await Promise.all([api('/task/auto/stop',{method:'POST'}),api('/task/rush/stop',{method:'POST'})]);
-    paintAuto(s);paintRush(rs);taskLog('已发送停止指令，当前任务结束后退出');pollAuto();
+    const [s,rs]=await Promise.all([
+      api('/task/auto/stop',{method:'POST',body}),
+      api('/task/rush/stop',{method:'POST',body})]);
+    paintAuto(s);paintRush(rs);taskLog('已发送停止指令，不再领取任务，剩余任务按领取时间早优先收尾提交');
+    const d=(s.drain&&s.drain.active)?s.drain:((rs.drain&&rs.drain.active)?rs.drain:null);
+    if(d)startDrainNotice(d);
+    pollAuto();
   }catch(e){taskLog('停止失败：'+e.message,'err');}
 }
 async function startRush(){
@@ -857,7 +890,6 @@ async function renderSystem(){
       </div>
       <div class="note" style="margin-top:12px">时间精确到年月日时分，可指定某一天的具体时刻（支持跨天，停止时间晚于启动时间即可）。到达「启动时间」时自动调用任务平台的「启动自动循环」（使用上面的目标数量/间隔）；到达「停止时间」时自动发出停止指令（当前任务完成后退出）。每组配置只触发一次，修改时间或参数并重新保存即可再次定时。到点若任务平台未登录，会记录一条跳过日志，需先在「任务平台」页登录。</div>
       <div class="row" style="margin-top:14px"><button class="btn" id="sysSaveBtn">保存设置</button><button class="btn ghost" id="sysRefreshBtn">刷新状态</button><span class="muted" id="sysSaveHint"></span></div>
-      <div class="row" style="margin-top:10px"><button class="btn ghost" id="sysSyncBtn">同步本实例配置 → 全部实例</button><span class="muted" id="sysSyncHint">共享开启后，任意实例保存都会同步给全部实例</span></div>
       <div id="sysStatus" style="margin-top:18px"></div>
       <div id="sysLogs" style="margin-top:18px"></div>`;
     $('sysSaveBtn').onclick=async()=>{
@@ -875,11 +907,6 @@ async function renderSystem(){
       }catch(e){$('sysSaveHint').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';toast('保存失败：'+e.message);}
     };
     $('sysRefreshBtn').onclick=async()=>{await refreshSystemStatus();await refreshBatchSchedStatus();toast('已刷新');};
-    $('sysSyncBtn').onclick=async()=>{
-      try{const r=await api('/sync-now',{method:'POST'});
-        $('sysSyncHint').innerHTML='<span class="tag ok">已同步（来源 '+esc(r.instance)+'）</span>';toast('已同步到所有实例');
-      }catch(e){$('sysSyncHint').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
-    };
     // ===== 批量查询定时任务：每天 HH:mm 批量登录查询并导出 xlsx 到本机 =====
     let bsAccounts=(bc.accounts||[]).slice();
     const defRange=defaultCustomRange();

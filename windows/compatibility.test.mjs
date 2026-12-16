@@ -122,7 +122,7 @@ test('V11.9 console panels: three-row quick actions, rush orchestration, shared 
   assert(html.includes("'/api/task-'+engine+'/'+action"), 'GUI orchestrates both auto loop and rush');
   assert(html.includes('scModeAuto') && html.includes('scModeRush'), 'scheduler mode is a two-choice checkbox');
   assert(html.includes('bpAdd') && html.includes('gBpSaveAll'), 'multiple batch schedules are manageable');
-  assert(html.includes('不再领取新任务，已领取的任务全部提交完成才退出'), 'stop semantics documented');
+  assert(html.includes('不再领取新任务，剩余任务按领取时间早优先收尾提交'), 'V11.11 stop semantics documented');
   const gs = read('windows/gui-server.mjs');
   assert(gs.includes("'/api/task-rush/start'") && gs.includes('taskEngineAll'), 'rush one-click endpoints');
   assert(gs.includes('/api/console/config') && gs.includes('patchSharedConfig') && gs.includes('cleanSchedules'), 'console config endpoints');
@@ -132,7 +132,7 @@ test('V11.9 console panels: three-row quick actions, rush orchestration, shared 
   const bs = read('naver-api/src/batch-scheduler.mjs');
   assert(bs.includes('getEffectiveBatchSchedules') && bs.includes('batchSchedules') && bs.includes('runBatchScheduleById'), 'multiple batch schedules backend');
   const tp = read('naver-api/src/task-platform.mjs');
-  assert(tp.includes('不再领取新任务，已领取的任务提交完成后退出'), 'autoStop drains taken tasks');
+  assert(tp.includes('停止收尾 drain 引擎') && tp.includes('DRAIN_MAX_ATTEMPTS = 3') && tp.includes('drainRoundRobin'), 'autoStop/rushStop hand over to the V11.11 drain engine');
 });
 
 
@@ -147,7 +147,7 @@ test('V11.10 fixes: confirm dialog above panels, configurable rush cap 10, scrol
   assert(html.includes('value="10"') && html.includes("id=\"rmMaxPending\""), 'default cap 10');
   assert(html.includes("Math.min(20,Math.max(1,Math.trunc(n))") || html.includes('clamp('), 'rush options are clamped to 1..20');
   assert(html.includes("taskEngineAll('rush','start',params)"), 'modal passes params to orchestrator');
-  assert(html.includes("action==='start'?params:{}"), 'orchestrator sends start params in request body');
+  assert(html.includes("action==='start'?params:{roundRobinRetry"), 'orchestrator sends params for both start and V11.11 stop');
   const gs = read('windows/gui-server.mjs');
   assert(gs.includes('maxPending: Number(params.maxPending) || 10'), 'GUI server forwards maxPending to instances');
   const consoleHtml = read('naver-api/console/index.html');
@@ -163,4 +163,41 @@ test('V11.10 fixes: confirm dialog above panels, configurable rush cap 10, scrol
   assert(shell.includes('ensureActiveVisible'), 'active tab kept in view');
   assert(shell.includes("{silent:true}"), 'batch open creates tabs silently before one render');
   assert(shell.includes('renderMenu') && shell.includes('tmSearch'), 'searchable all-tabs menu');
+});
+
+test('V11.11 UI: hidden defaults, 2-line logs, removed sync buttons, drain notice and round-robin switch', () => {
+  const c = read('naver-api/console/index.html');
+  // 一、第 4 卡「目标数量」「任务间隔(秒)」默认 0 且前端不展示
+  assert(c.includes('id="autoTarget" type="hidden" value="0"'), 'target input hidden with default 0');
+  assert(c.includes('id="autoInterval" type="hidden" value="0"'), 'interval input hidden with default 0');
+  // 二、日志只显示 2 条
+  assert(c.includes('taskState.logs.slice(0,2)') && c.includes('s.logs.slice(0,2)')
+    && c.includes('(r.results||[]).slice(0,2)'), 'logs limited to 2 lines');
+  // 三、系统设置 / 接口设置去掉「同步本实例配置」与「一键同步配置到所有实例」
+  assert(!c.includes('id="sysSyncBtn"') && !c.includes('id="syncNowBtn"'), 'instance-level sync buttons removed');
+  assert(!c.includes('一键同步配置到所有实例（V10）'), 'V10 sync card removed');
+  // 四、接口设置隐藏代理/缓存分钟/每分钟限流/最大页数/演示数据模式
+  for (const id of ['proxy', 'cacheMinutes', 'rateLimit', 'maxPages']) {
+    assert(c.includes('id="' + id + '" type="hidden"'), 'settings input ' + id + ' hidden');
+  }
+  assert(c.includes('id="demo"') && c.includes('style="display:none"'), 'demo mode input hidden');
+  // 五、停止提示浮层 + 轮循重试开关 + drain 端点
+  assert(c.includes('id="drainNotice"') && c.includes('id="drainRoundRobin"'), 'non-blocking drain notice with round-robin checkbox');
+  assert(c.includes("api('/task/drain/status')") && c.includes("api('/task/drain/config'"), 'drain status/config endpoints used');
+  assert(c.includes('JSON.stringify({roundRobinRetry:rr})'), 'stop forwards the round-robin switch');
+  assert(c.includes("api('/task/auto/stop',{method:'POST',body})"), 'auto stop sends round-robin body');
+  const html = read('windows/gui/index.html');
+  assert(!html.includes('一键同步配置到所有实例') && !html.includes('id="gSyncNow"'), 'control center sync card/button removed');
+  assert(html.includes('id="gProxy" type="hidden"') && html.includes('id="gDemo"'), 'control center hides the same five inputs');
+  assert(html.includes('id="drainNotice"') && html.includes('id="gDrainRoundRobin"'), 'control center drain notice');
+  assert(html.includes("'/api/task-drain/status'") && html.includes("'/api/task-drain/config'"), 'control center drain endpoints');
+  const gs = read('windows/gui-server.mjs');
+  assert(gs.includes('taskDrainAll') && gs.includes("'/api/task/drain/status'"), 'GUI server aggregates drain status');
+  assert(gs.includes('roundRobinRetry: Boolean(params.roundRobinRetry)'), 'stop params forwarded to instances');
+  const tp = read('naver-api/src/task-platform.mjs');
+  assert(tp.includes('drainPendingTasks') && tp.includes('drainOrder') && tp.includes('DRAIN_MAX_ATTEMPTS = 3')
+    && tp.includes('setDrainRoundRobin'), 'drain engine with FIFO, 3 retries and round-robin');
+  const sv = read('naver-api/src/server.mjs');
+  assert(sv.includes("'/api/task/drain/status'") && sv.includes("'/api/task/drain/config'")
+    && sv.includes('drainStopSchema'), 'drain API endpoints');
 });

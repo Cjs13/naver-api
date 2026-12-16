@@ -240,6 +240,7 @@ export async function taskLogin(user, pwd) {
 export function taskLogout() {
   runnerStop = true;
   rushStopRequested = true;
+  drainAbort = true;
   rushNotify();
   session = {tk: null, user: null, task: null, tasks: [], loggedAt: null, fetchCtx: null};
   completedTaskIds = new Set();
@@ -453,6 +454,138 @@ export async function taskSubmitAll({shouldStop, onTaskComplete} = {}) {
   };
 }
 
+// ===== 停止收尾 drain 引擎（V11.11）=====
+// 收到停止指令后：不再领取新任务，把任务表里已领取的任务按「领取时间早优先」逐个提交；
+// 单个任务最多连续重试 3 次，仍失败就转去提交下一个任务；一轮跑完若还有失败任务且
+// 「轮循重试」开启，则回来开始下一轮轮循。只有官方任务表清零（0 个未提交）才允许整体停止。
+const DRAIN_MAX_ATTEMPTS = 3;
+const DRAIN_MAX_ROUNDS = 200;   // 轮循保护，避免极端情况下无限循环
+const DRAIN_ROUND_GAP_MS = 400; // 每轮轮循之间的短暂间隔，避免高频打接口
+let drainRoundRobin = true;
+let drainAbort = false;
+let drainDone = null;           // 当前 drain 循环的完成句柄，供引擎主循环等待
+let drainReady = null;          // 收尾前需要等待的在途提交（停止时已在提交的任务先跑完，避免重复提交）
+let drainState = {
+  active: false, engine: '', remaining: 0, round: 0, attempts: 0,
+  completed: 0, failed: 0, roundRobinRetry: true,
+  startedAt: null, finishedAt: null, logs: [],
+};
+
+export function drainStatus() {
+  return {...drainState, roundRobinRetry: drainRoundRobin, logs: drainState.logs.slice()};
+}
+export function setDrainRoundRobin(value) {
+  drainRoundRobin = Boolean(value);
+  drainState.roundRobinRetry = drainRoundRobin;
+  if (drainState.active) {
+    drainNote(drainRoundRobin
+      ? '已开启轮循重试：失败任务会在没有其它任务后回来继续提交'
+      : '已取消轮循重试：本轮结束后放弃剩余失败任务并结束停止', 'warn');
+  }
+  return drainStatus();
+}
+function drainNote(msg, type = '') {
+  drainState.logs.unshift({time: new Date().toLocaleTimeString('zh-CN', {hour12: false}), msg, type});
+  if (drainState.logs.length > 120) drainState.logs.pop();
+  if (drainState.engine === 'rush') rushLog(msg, type); else runnerLog(msg, type);
+}
+// 按领取时间从早到晚排序：优先用官方 take 时间，缺失时按 session.tasks 的 unshift 顺序倒推。
+function drainOrder(all) {
+  const idx = new Map(all.map((t, i) => [t.id, i]));
+  return (a, b) => {
+    const ta = a.take || '', tb = b.take || '';
+    if (ta && tb && ta !== tb) return ta < tb ? -1 : 1;
+    return (idx.get(b.id) ?? 0) - (idx.get(a.id) ?? 0); // 后插入的 index 大 = 更早领取
+  };
+}
+// 一次尝试：逐页提交，收到 task complete 视为成功；某页未 page complete 视为本次失败（下次从第一页重来）。
+async function drainSubmitTask(task) {
+  for (const page of (task.pageList || [])) {
+    const r = await taskSubmitPage(page, undefined, task);
+    if (r.taskComplete) return true;
+    if (!r.pageComplete) return false;
+  }
+  return false;
+}
+function drainPendingList() {
+  return session.tasks.filter((t) => !completedTaskIds.has(t.id));
+}
+function startDrain(engine, ready) {
+  if (drainState.active) return drainDone;
+  drainReady = typeof ready === 'function' ? ready() : (ready || null);
+  drainAbort = false;
+  drainState = {
+    active: true, engine, remaining: drainPendingList().length, round: 0, attempts: 0,
+    completed: 0, failed: 0, roundRobinRetry: drainRoundRobin,
+    startedAt: new Date().toISOString(), finishedAt: null, logs: [],
+  };
+  drainDone = drainPendingTasks().finally(() => {
+    drainState.active = false;
+    drainState.finishedAt = new Date().toISOString();
+    drainDone = null;
+  });
+  return drainDone;
+}
+async function drainPendingTasks() {
+  try {
+    // 停止瞬间已在提交的任务先跑完，再以官方任务表为准收尾，避免与引擎重复提交同一任务。
+    if (drainReady) {
+      try { await drainReady; } catch {}
+      drainReady = null;
+    }
+    let round = 0;
+    while (!drainAbort && session.tk && round < DRAIN_MAX_ROUNDS) {
+      round++;
+      drainState.round = round;
+      // 以官方任务表为准：停止后不再领取，只把表里剩余的任务提交完。
+      try { await taskList(); }
+      catch (e) { drainNote('任务表刷新失败：' + (e?.code || e?.message || String(e)), 'err'); }
+      const all = session.tasks.slice();
+      const ordered = all.filter((t) => !completedTaskIds.has(t.id)).sort(drainOrder(all));
+      drainState.remaining = ordered.length;
+      if (!ordered.length) { drainNote('任务表已清零（0 个未提交任务），停止完成', 'ok'); break; }
+      drainNote(`停止收尾第 ${round} 轮：任务表还有 ${ordered.length} 个未提交任务，按领取时间从早到晚提交`, 'warn');
+      for (const t of ordered) {
+        if (drainAbort || !session.tk) break;
+        let ok = false;
+        for (let attempt = 1; attempt <= DRAIN_MAX_ATTEMPTS; attempt++) {
+          if (drainAbort || !session.tk) break;
+          drainState.attempts++;
+          try { ok = await drainSubmitTask(t); }
+          catch (e) { drainNote(`任务 ${t.id} 第 ${attempt}/${DRAIN_MAX_ATTEMPTS} 次提交异常：${e?.detail || e?.code || e?.message || String(e)}`, 'err'); }
+          if (ok) break;
+          drainNote(`任务 ${t.id} 第 ${attempt}/${DRAIN_MAX_ATTEMPTS} 次提交未完成`, 'err');
+        }
+        if (ok) {
+          completedTaskIds.add(t.id);
+          drainState.completed++;
+          drainNote(`任务 ${t.id} 提交完成（收尾累计 ${drainState.completed} 个）`, 'ok');
+        } else {
+          drainState.failed++;
+          drainNote(`任务 ${t.id} 连续 ${DRAIN_MAX_ATTEMPTS} 次提交失败，转去提交下一个任务`, 'err');
+        }
+        drainState.remaining = Math.max(0, drainState.remaining - 1);
+      }
+      if (drainAbort) break;
+      // 一轮结束重新拉表确认：任务表为 0 才能整体停止。
+      try { await taskList(); } catch {}
+      const left = drainPendingList();
+      drainState.remaining = left.length;
+      if (!left.length) { drainNote('任务表已清零（0 个未提交任务），停止完成', 'ok'); break; }
+      if (!drainRoundRobin) {
+        drainNote(`已取消轮循重试，放弃剩余 ${left.length} 个未提交任务并结束停止`, 'warn');
+        break;
+      }
+      drainNote(`本轮结束，任务表仍有 ${left.length} 个未提交任务，开始第 ${round + 1} 轮轮循重试`, 'warn');
+      await new Promise((r) => setTimeout(r, DRAIN_ROUND_GAP_MS));
+    }
+  } catch (e) {
+    drainNote('停止收尾异常：' + (e?.message || String(e)), 'err');
+  } finally {
+    drainNote(`停止收尾结束（共 ${drainState.round} 轮轮循，成功 ${drainState.completed} 个，失败尝试 ${drainState.failed} 次）`, '');
+  }
+}
+
 // ---- 自动循环引擎 ----
 // 运行状态只保存在进程内存，服务重启即清空；不写盘、不进调用日志。
 let runner = {
@@ -484,6 +617,7 @@ export function autoStatus() {
     startedAt: runner.startedAt,
     finishedAt: runner.finishedAt,
     logs: runner.logs.slice(),
+    drain: drainStatus(),
   };
 }
 
@@ -509,16 +643,25 @@ export function autoStart({target = 0, intervalMs = 0} = {}) {
     current: null, logs: [], startedAt: new Date().toISOString(), finishedAt: null,
   };
   runnerStop = false;
+  drainAbort = true; // 新一轮自动循环开始，终止可能残留的停止收尾
   runnerLog('自动循环已启动' + (target > 0 ? '，目标 ' + target + ' 个任务' : '，持续循环直到手动停止'));
   void autoLoop();
   return autoStatus();
 }
 
-export function autoStop() {
-  if (!runner.running) return autoStatus();
+// V11.11：停止指令同时开启「停止收尾 drain」——不再领取，任务表清零才真正停止。
+export function autoStop({roundRobinRetry} = {}) {
+  if (roundRobinRetry !== undefined) setDrainRoundRobin(roundRobinRetry);
+  if (!runner.running) {
+    // 引擎已停但任务表还有已领取任务：也要提示并收尾提交完。
+    if (session.tk && !rush.running && drainPendingList().length) startDrain('auto');
+    return autoStatus();
+  }
   runnerStop = true;
-  // V11.9：停止指令只阻止「继续领取」，已领取的任务一律提交完成后才退出。
-  runnerLog('收到停止指令：不再领取新任务，已领取的任务提交完成后退出', 'warn');
+  // V11.11：停止指令只阻止「继续领取」；剩余任务交给「停止收尾 drain」按领取时间早优先提交，
+  // 单任务重试 3 次、轮循重试，直到官方任务表清零才真正停止。
+  runnerLog('收到停止指令：不再领取新任务，剩余任务按领取时间早优先收尾提交', 'warn');
+  startDrain('auto');
   return autoStatus();
 }
 
@@ -531,6 +674,7 @@ async function autoLoop() {
     }
     while (!runnerStop && runner.running) {
       if (runner.target > 0 && runner.completed >= runner.target) break;
+      if (runnerStop) break; // 停止后剩余任务统一交给 drain
       try {
         // 列表里还有未完成任务就直接提交，不再重复拉取；耗尽时才刷新。
         const pending = session.tasks.filter((t) => !completedTaskIds.has(t.id));
@@ -541,8 +685,8 @@ async function autoLoop() {
         const taken = await taskTake({refreshList: false});
         runnerLog('领取任务 ' + taken.task.taskId + '，待提交 ' + taken.total + ' 个');
         const all = await taskSubmitAll({
-          // V11.9：停止后不再领取，但已领取任务必须全部提交完；仅目标达成时提前收尾。
-          shouldStop: () => (runner.target > 0 && runner.completed >= runner.target),
+          // V11.11：停止后当前批次立即收手，剩余任务交给 drain 按早优先 + 重试规则收尾。
+          shouldStop: () => runnerStop || (runner.target > 0 && runner.completed >= runner.target),
           onTaskComplete: (r) => {
             runner.completed++;
             runnerLog('任务 ' + r.taskId + ' 完成，累计 ' + runner.completed + ' 个', 'ok');
@@ -574,6 +718,8 @@ async function autoLoop() {
       }
     }
   } finally {
+    // V11.11：停止后必须等收尾 drain 把任务表清零，才允许整体停止。
+    if (runnerStop && drainDone) await drainDone;
     runner.running = false;
     runner.finishedAt = new Date().toISOString();
     runnerLog(runnerStop ? '自动循环已停止' : '自动循环结束（已达成目标）', runnerStop ? 'warn' : 'ok');
@@ -680,6 +826,7 @@ export function rushStatus() {
     startedAt: rush.startedAt,
     finishedAt: rush.finishedAt,
     logs: rush.logs.slice(),
+    drain: drainStatus(),
   };
 }
 
@@ -703,6 +850,7 @@ export function rushStart({target = 0, intervalMs = 0, maxPending = RUSH_DEFAULT
   };
   rushStopRequested = false;
   rushTakeDone = false;
+  drainAbort = true; // 新一轮狂抢开始，终止可能残留的停止收尾
   rushDiscarded = new Set();
   rushActive = new Map();
   rushTakeReserved = 0;
@@ -715,10 +863,20 @@ export function rushStart({target = 0, intervalMs = 0, maxPending = RUSH_DEFAULT
   return rushStatus();
 }
 
-export function rushStop() {
-  if (!rush.running) return rushStatus();
+export function rushStop({roundRobinRetry} = {}) {
+  if (roundRobinRetry !== undefined) setDrainRoundRobin(roundRobinRetry);
+  if (!rush.running) {
+    // 引擎已停但任务表还有已领取任务：也要提示并收尾提交完。
+    if (session.tk && !runner.running && drainPendingList().length) startDrain('rush');
+    return rushStatus();
+  }
   rushStopRequested = true;
-  rushLog('收到停止指令：停止继续抢任务，已在手任务继续并发提交完成', 'warn');
+  // V11.11：停止后不再领取、也不再派发新的提交任务；剩余任务统一交给「停止收尾 drain」。
+  rushQueue = [];
+  rushTakeReserved = 0;
+  rushLog('收到停止指令：不再领取新任务，剩余任务按领取时间早优先收尾提交', 'warn');
+  // 已在提交的并发任务先跑完，drain 再以官方任务表为准收尾，避免重复提交。
+  startDrain('rush', () => Promise.allSettled([...rushActive.values()]));
   rushNotify();
   return rushStatus();
 }
@@ -751,7 +909,7 @@ async function rushTakeWorker() {
     rushTakeReserved--; // 预约转成实际在途（紧接着入队，同一个同步块内完成）
     // 新领取的任务排到队尾：提交侧永远从队头取"最早领取"的任务。
     const task = session.tasks.find((t) => t.id === taken.task.taskId);
-    if (task && !rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.push(task);
+    if (!rushStopRequested && task && !rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.push(task);
     rush.taken++;
     rush.pending = rushPendingCount();
     rushLog(`抢到任务 ${taken.task.taskId}（累计领取 ${rush.taken}，在途 ${rush.pending}/${rush.maxPending}，排队第 ${rushQueue.length} 位提交）`);
@@ -819,7 +977,8 @@ async function rushSubmitOne(task) {
 // 提交调度：严格 FIFO 从队头取任务，填满 submitConcurrency 个 worker；
 // 任一任务完成立即补位并唤醒领取侧，彻底去掉原来每轮 100ms 的轮询空转。
 function rushDispatch() {
-  if (!rush.running) return;
+  // 停止后不再派发新提交，剩余任务由 drain 独占收尾。
+  if (!rush.running || rushStopRequested) return;
   while (rush.running && rushActive.size < rush.submitConcurrency) {
     const idx = rushQueue.findIndex((t) => !completedTaskIds.has(t.id) && !rushDiscarded.has(t.id) && !rushActive.has(t.id));
     if (idx < 0) break;
@@ -844,7 +1003,9 @@ async function rushSubmitLoop() {
   try {
     rushDispatch();
     while (rush.running) {
-      if (rushTakeDone && rushQueue.length === 0 && rushActive.size === 0) break;
+      // V11.11：收到停止指令后，只等已在途的提交跑完，剩余任务交给 drain。
+      if (rushStopRequested ? rushActive.size === 0
+        : (rushTakeDone && rushQueue.length === 0 && rushActive.size === 0)) break;
       await rushWaitEvent(250); // 兜底心跳；正常路径全部由 rushNotify 立即唤醒
       rushDispatch();
     }
@@ -863,6 +1024,8 @@ async function rushLoop() {
   } catch (e) {
     rushLog('狂抢任务异常：' + (e?.message || String(e)), 'err');
   } finally {
+    // V11.11：停止后必须等收尾 drain 把任务表清零，才允许整体停止。
+    if (rushStopRequested && drainDone) await drainDone;
     rush.running = false;
     rush.waiting = false;
     rush.pending = rushPendingCount();

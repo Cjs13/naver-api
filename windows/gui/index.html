@@ -138,7 +138,7 @@ tbody tr:hover{background:#fafcff}
       <button class="ghost" id="syncBtn">账号同步登录</button>
       <button class="ghost" id="batchSchedBtn">批量查询定时任务</button>
     </div>
-    <div class="muted" style="margin-top:10px">多开会自动分配空闲端口与实例名；控制台打开即自动登录，无需输入 Token。「开启/停止自动循环」与「开启/停止狂抢任务」对所有运行中实例一键生效；点「停止」后<b>不再领取新任务，已领取的任务全部提交完成才退出</b>。四个设置按钮打开对应弹窗，配置写入共享后对所有实例（含以后新建的）统一生效。</div>
+    <div class="muted" style="margin-top:10px">多开会自动分配空闲端口与实例名；控制台打开即自动登录，无需输入 Token。「开启/停止自动循环」与「开启/停止狂抢任务」对所有运行中实例一键生效；点「停止」后<b>不再领取新任务，剩余任务按领取时间早优先收尾提交，任务表清零才真正停止</b>。四个设置按钮打开对应弹窗，配置写入共享后对所有实例（含以后新建的）统一生效。</div>
   </div>
 
   <div class="card">
@@ -197,6 +197,13 @@ tbody tr:hover{background:#fafcff}
   <div class="pfoot"><button class="ghost" id="panelRefresh">↻ 刷新</button><button class="btn" id="panelDone">完成</button></div>
 </div></div>
 <div class="toast" id="toast"></div>
+<!-- V11.11 停止收尾提示：非阻塞浮层，显示任务表未提交任务数，提交完自动关闭 -->
+<div id="drainNotice" style="display:none;position:fixed;right:22px;bottom:76px;z-index:96;max-width:350px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.18);padding:16px 18px">
+  <div style="font-weight:700;margin-bottom:6px">⏳ 停止收尾中</div>
+  <div id="gDrainText" style="font-size:13px;line-height:1.6">正在提交已领取的任务…</div>
+  <label class="chkline" style="margin-top:10px"><input type="checkbox" id="gDrainRoundRobin" checked> 轮循重试</label>
+  <div class="muted" style="margin-top:6px">取消勾选后，一直失败的任务不再轮循重试。提示不阻塞操作，提交完自动关闭。</div>
+</div>
 
 <script>
 const TOKEN='__GUI_TOKEN__';
@@ -375,20 +382,52 @@ $('stopAllBtn').onclick=()=>confirmBox('停止全部实例','确认停止<b>所�
 $('cleanAllBtn').onclick=()=>confirmBox('清除全部数据','⚠️ 确认清除<b>所有实例</b>的数据？所有配置、Token、Cookie、任务缓存将被<b>永久删除且无法恢复</b>！',async()=>{
   try{const d=await api('/api/clean-all',{},'POST');log('清除全部: '+(d.result||[]).length+' 个实例','ok');toast('已清除全部数据','ok');await load()}catch(e){toast('失败: '+e.message,'err')}});
 // ===== 一键开启 / 停止所有实例的「自动循环」或「狂抢任务」=====
+// ===== V11.11 停止收尾提示：汇总所有实例 drain 状态，非阻塞浮层，提交完自动关闭 =====
+let drainTimer=null;
+function hideDrainNotice(){
+  const box=$('drainNotice');if(box)box.style.display='none';
+  if(drainTimer){clearInterval(drainTimer);drainTimer=null;}
+}
+function showDrainNotice(r){
+  const box=$('drainNotice');if(!box)return;
+  box.style.display='block';
+  $('gDrainText').innerHTML='<b>'+Number(r.active||0)+'</b> 个实例正在收尾，任务表共 <b>'+Number(r.remaining||0)+'</b> 个未提交任务，'
+    +'按领取时间早优先提交（单任务最多重试 3 次）';
+}
+async function pollDrainOnce(){
+  try{
+    const d=await api('/api/task-drain/status',{},'GET');
+    const r=d.result||{};
+    if(!r.active){hideDrainNotice();return false;}
+    showDrainNotice(r);return true;
+  }catch{return false;}
+}
+function startDrainNotice(){
+  if(drainTimer)clearInterval(drainTimer);
+  void pollDrainOnce();
+  drainTimer=setInterval(pollDrainOnce,1200);
+}
+$('gDrainRoundRobin').onchange=async()=>{
+  try{await api('/api/task-drain/config',{roundRobinRetry:$('gDrainRoundRobin').checked},'POST');}
+  catch(e){toast('设置轮循重试失败: '+e.message,'err');}
+};
 async function taskEngineAll(engine,action,params={}){
   const label=(action==='start'?'开启':'停止')+(engine==='rush'?'狂抢任务':'自动循环');
   toast('正在'+label+'（所有实例）...');
   try{
-    const d=await api('/api/task-'+engine+'/'+action,action==='start'?params:{},'POST');const r=d.result||{};
+    // 停止指令透传「轮循重试」开关；启动指令透传狂抢参数。
+    const body=action==='start'?params:{roundRobinRetry:$('gDrainRoundRobin')?$('gDrainRoundRobin').checked:true};
+    const d=await api('/api/task-'+engine+'/'+action,body,'POST');const r=d.result||{};
     const bad=(r.results||[]).filter(x=>!x.ok);
     log(label+'全部: 成功 '+r.success+' / '+r.total+(bad.length?'，失败 '+bad.length:''),bad.length?'err':'ok');
     if(bad.length)log(bad.map(x=>x.instance+': '+x.message).join('\n'),'err');
     toast(label+'：成功 '+r.success+' / '+r.total,bad.length?'err':'ok');
+    if(action==='stop')startDrainNotice();
     await load();
   }catch(e){log(label+'失败: '+e.message,'err');toast('失败: '+e.message,'err')}
 }
 $('autoStartAllBtn').onclick=()=>confirmBox('开启自动循环','对所有<b>运行中</b>的实例开启任务平台自动循环（目标数量 0 = 持续循环）。各实例需先在任务平台登录，否则该实例会返回未登录错误。',()=>taskEngineAll('auto','start'));
-$('autoStopAllBtn').onclick=()=>confirmBox('停止自动循环','对所有运行中实例发送停止指令：<b>不再领取新任务</b>，已领取的任务全部提交完成后才退出。',()=>taskEngineAll('auto','stop'));
+$('autoStopAllBtn').onclick=()=>confirmBox('停止自动循环','对所有运行中实例发送停止指令：<b>不再领取新任务</b>，剩余任务按领取时间早优先收尾提交（单任务重试 3 次、轮循重试），任务表清零才真正停止。',()=>taskEngineAll('auto','stop'));
 function openRushDialog(){
   // 回填上次设置，默认在途上限 10 / 提交并发 10 / 领取线程 1 / 多页并发加速。
   try{
@@ -420,7 +459,7 @@ $('rmOk').onclick=()=>{
   $('rushMask').classList.remove('show');
   taskEngineAll('rush','start',params);
 };
-$('rushStopAllBtn').onclick=()=>confirmBox('停止狂抢任务','对所有运行中实例发送停止指令：<b>不再抢新任务</b>，已在手的任务并发提交完成后才退出。',()=>taskEngineAll('rush','stop'));
+$('rushStopAllBtn').onclick=()=>confirmBox('停止狂抢任务','对所有运行中实例发送停止指令：<b>不再抢新任务</b>，剩余任务按领取时间早优先收尾提交（单任务重试 3 次、轮循重试），任务表清零才真正停止。',()=>taskEngineAll('rush','stop'));
 
 $('changeDirBtn').onclick=()=>{
   // 内置窗口：通知壳页调用 Go 绑定的目录选择；独立浏览器模式无此能力，给出提示。
@@ -576,22 +615,15 @@ $('batchSchedBtn').onclick=()=>openPanel('batch');
 // ---- 弹窗 1：接口设置（实例控制台「接口设置」全部功能）----
 function gSharedBlock(c){
   const cfg=c.sharedConfig;
-  return '<div class="psec"><h4>一键同步配置到所有实例</h4>'+
-    '<div class="note">把<b>接口设置 + 定时任务 + 批量查询定时任务 + 请求头</b>作为统一配置写入共享，所有实例（含以后新建的）立即生效；管理员 Token 保持各实例独立，不会覆盖。</div>'+
-    '<div class="row"><button class="btn" id="gSyncNow">同步配置 → 全部实例</button>'+
+  return '<div class="psec"><h4>共享配置状态</h4>'+
+    '<div class="note">接口设置、定时任务、批量查询定时任务与请求头写入共享后，所有实例（含以后新建的）立即生效；管理员 Token 保持各实例独立，不会覆盖。</div>'+
+    '<div class="row">'+
     '<button class="btn ghost" id="gClearCfg" '+(c.sharedEnabled?'':'disabled')+'>清除共享配置（恢复各实例独立）</button><span class="hint" id="gSyncHint"></span></div>'+
     '<div style="margin-top:12px">'+gTag(c.sharedEnabled?'已启用共享配置':'未启用共享配置（各实例独立）',c.sharedEnabled?'ok':'warn')+
     (cfg&&cfg.sourceInstance?' <span class="hint">最后配置来源：'+esc(cfg.sourceInstance)+' · '+esc(String(cfg.updatedAt||'').slice(0,19).replace('T',' '))+'</span>':'')+'</div>'+
     (cfg?'<pre>'+esc(JSON.stringify(cfg,null,2))+'</pre>':'<div class="hint">在弹窗里配置好后保存，即自动写入共享配置。</div>')+'</div>';
 }
 function gBindShared(){
-  const sync=$('gSyncNow');if(sync)sync.onclick=async()=>{
-    try{const d=await api('/api/console/sync-now',{},'POST');
-      $('gSyncHint').innerHTML=gTag(d.proxied?'已同步（来源 '+(d.instance||'实例')+'）':'已写入共享配置','ok');
-      toast('已同步到所有实例','ok');log('总控台同步配置到全部实例','ok');
-      if(panelName)openPanel(panelName);
-    }catch(e){$('gSyncHint').innerHTML=gTag(e.message,'err');toast('同步失败: '+e.message,'err');}
-  };
   const clear=$('gClearCfg');if(clear)clear.onclick=()=>confirmBox('清除共享配置','确认清除共享配置？所有实例将恢复使用自己的本地配置。',async()=>{
     try{await api('/api/console/shared-config/clear',{},'POST');toast('已清除共享配置','ok');if(panelName)openPanel(panelName);}
     catch(e){toast('清除失败: '+e.message,'err');}
@@ -613,11 +645,13 @@ async function renderSettingsPanel(c){
     '<label>从浏览器快速粘贴（DevTools → 右键请求 → Copy as cURL）</label>'+
     '<textarea id="gCurl" rows="3" placeholder="curl \'https://search.shopping.naver.com/...\' -H \'cookie: ...\'"></textarea>'+
     '<div class="row" style="margin-top:8px"><button class="btn ghost" id="gParse">解析并填入共享请求头</button><span class="hint" id="gParseHint">也支持直接粘贴多行 Key: Value；自动过滤无效字段并转成小写键名</span></div>'+
-    '<div class="pgrid" style="margin-top:14px">'+
-      gField('gProxy','代理（可选）',s.proxy,'http://127.0.0.1:7890')+
-      gNum('gCache','缓存分钟',s.cacheMinutes,0,10080)+gNum('gRate','每分钟限流',s.rateLimit,1,10000)+gNum('gMaxPages','最大页数',s.maxPages,1,100)+
+    '<div style="display:none">'+
+      '<input id="gProxy" type="hidden" value="'+esc(s.proxy??'')+'">'+
+      '<input id="gCache" type="hidden" value="'+(s.cacheMinutes??0)+'">'+
+      '<input id="gRate" type="hidden" value="'+(s.rateLimit??60)+'">'+
+      '<input id="gMaxPages" type="hidden" value="'+(s.maxPages??10)+'">'+
+      '<input type="checkbox" id="gDemo" '+(s.demo?'checked':'')+'>'+
     '</div>'+
-    '<label class="chk" style="margin-top:14px"><input type="checkbox" id="gDemo" '+(s.demo?'checked':'')+'> 演示数据模式（未配置会话时也能调试接口，返回标记为 demo 的示例数据）</label>'+
     '<div class="row" style="margin-top:14px"><button class="btn" id="gSaveSettings">保存接口参数（应用到所有实例）</button><span class="hint" id="gSaveHint"></span></div></div>'+
     '<div class="psec"><h4>已启动的实例</h4><div id="gInst">'+gInstanceTable(c.instances)+'</div></div>';
   gBindShared();

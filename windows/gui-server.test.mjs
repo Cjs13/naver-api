@@ -71,7 +71,7 @@ test('GUI serves HTML with injected token and health endpoint', {concurrency: fa
     assert.ok(html.includes('id="fSort"') && html.includes('value="desc"'), 'instance list has asc/desc sort');
     assert.ok(html.includes('naturalCmp'), 'natural numeric instance-name ordering');
     assert.ok(html.includes('id="autoStartAllBtn"') && html.includes('id="autoStopAllBtn"'), 'one-click auto-loop buttons');
-    assert.ok(html.includes("api('/api/task-'+engine+'/'+action,action==='start'?params:{},'POST')"), 'auto-loop / rush use GUI endpoints');
+    assert.ok(html.includes("api('/api/task-'+engine+'/'+action,body,'POST')") && html.includes("action==='start'?params:{roundRobinRetry"), 'auto-loop / rush use GUI endpoints and stop forwards round-robin retry');
     assert.ok(html.includes('id="rushMask"') && html.includes('id="rmMaxPending"'), 'rush start options modal with cap setting');
     const health = await (await fetch(base + '/api/health')).json();
     assert.equal(health.app, 'naver-gui');
@@ -256,6 +256,30 @@ test('GUI log and status endpoints return data', {concurrency: false}, async () 
     const status = await call('/api/status', {instance: name, port});
     assert.equal(status.ok, true);
     assert.match(status.text, new RegExp('Instance: ' + name));
+    await call('/api/stop', {instance: name, port});
+  });
+});
+
+test('V11.11 drain aggregation endpoints report instances and forward round-robin config', {concurrency: false}, async () => {
+  await withServer(async ({call}) => {
+    const port = await freePort();
+    const name = 'dr' + Math.floor(Math.random() * 100000);
+    await call('/api/start', {instance: name, port});
+    const s = await call('/api/task-drain/status');
+    assert.equal(s.ok, true, JSON.stringify(s));
+    assert.equal(s.result.total, 1, 'one running instance aggregated');
+    assert.equal(s.result.active, 0);
+    assert.equal(s.result.remaining, 0);
+    assert.equal(s.result.results[0].instance, name);
+    assert.equal(s.result.results[0].drain.active, false);
+    const off = await call('/api/task-drain/config', {roundRobinRetry: false});
+    assert.equal(off.ok, true, JSON.stringify(off));
+    assert.equal(off.result.results[0].drain.roundRobinRetry, false, 'round-robin retry turned off on the instance');
+    const on = await call('/api/task-drain/config', {roundRobinRetry: true});
+    assert.equal(on.result.results[0].drain.roundRobinRetry, true);
+    // 停止编排端点必须接受并透传轮循重试开关（不再固定空 body）。
+    const stop = await call('/api/task-auto/stop', {roundRobinRetry: false});
+    assert.equal(stop.ok, true, JSON.stringify(stop));
     await call('/api/stop', {instance: name, port});
   });
 });

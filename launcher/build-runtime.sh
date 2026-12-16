@@ -10,6 +10,8 @@ NODE_EXE="/c/Users/23139/.workbuddy/binaries/node/versions/22.23.4-6/node.exe"
 
 echo "=== 清理旧 runtime ==="
 mkdir -p "$DST"
+# 浏览器配置目录含 LOCK 文件，若被运行中的窗口占用会删除失败；先单独移走再逐项清空。
+rm -rf "$DST/.windows/gui-browser-profile" "$DST/.windows/gui-consoles-profile" 2>/dev/null || true
 find "$DST" -mindepth 1 -delete
 
 echo "=== 复制 node.exe ==="
@@ -48,7 +50,7 @@ find "$DST/.windows" -type f \( -name "*.log" -o -name "*.meta" -o -name "*.pid"
 rm -rf "$DST/.windows/gui-browser-profile" "$DST/.windows/gui-consoles-profile" 2>/dev/null || true
 
 echo "=== 写入版本号 ==="
-echo "NaverAPI-Embedded-V11.10" > "$DST/.version"
+echo "NaverAPI-Embedded-V11.11" > "$DST/.version"
 
 echo "=== 结果 ==="
 du -sh "$DST"
