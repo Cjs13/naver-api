@@ -32,7 +32,7 @@ var runtimeFS embed.FS
 const (
 	appName    = "NaverAPI"
 	runtimeDir = ".NaverAPIRuntime"
-	versionTag = "NaverAPI-Embedded-V11.12"
+	versionTag = "NaverAPI-Embedded-V11.13"
 	guiPort    = 18090
 	configName = "naverapi-install.json"
 )
@@ -606,7 +606,10 @@ func main() {
 	}
 
 	logf("service ready, opening WebView2 window")
-	w := webview.New(false)
+	// V11.13：给原生窗口标题栏左上角设置应用图标（resource.syso 中 RT_GROUP_ICON 资源 ID 为 1）。
+	w := webview.NewWithOptions(webview.WebViewOptions{
+		WindowOptions: webview.WindowOptions{IconId: 1},
+	})
 	defer func() {
 		w.Destroy()
 		killNode()

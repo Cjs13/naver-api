@@ -204,10 +204,10 @@ test('V11.11 UI: hidden defaults, 2-line logs, removed sync buttons, drain notic
 
 test('V11.12 UI: hidden instance nav items, fixed sidebar, batch query moved to control center, trimmed panels', () => {
   const c = read('naver-api/console/index.html');
-  // 二、实例左侧导航只保留 概览 / 任务平台 / 系统设置
+  // 二、实例左侧导航只保留 任务平台（V11.13 起概览/系统设置也不展示）
   const nav = [...c.matchAll(/<button data-tab="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(nav, ['overview', 'task', 'system'], 'instance nav only shows overview/task/system');
-  assert(!c.includes('data-tab=debug') && !c.includes('data-tab=settings'), 'overview shortcuts no longer point at hidden tabs');
+  assert.deepEqual(nav, ['task'], 'instance nav only shows task');
+  assert(!c.includes('data-tab=debug') && !c.includes('data-tab=settings') && !c.includes('data-tab=system'), 'no shortcuts point at hidden tabs');
   // 五、左侧导航固定不滚动，右侧内容区滚动
   assert(c.includes('.layout{display:flex;height:100vh;overflow:hidden}'), 'app layout locks viewport height');
   assert(c.includes('.sidebar{') && c.includes('height:100vh;overflow:hidden;position:relative'), 'sidebar fixed and non-scrollable');
@@ -226,9 +226,32 @@ test('V11.12 UI: hidden instance nav items, fixed sidebar, batch query moved to 
   assert(syncSec.length > 200, 'sync panel located');
   assert(!syncSec.includes('gSharedBlock') && !syncSec.includes('共享配置状态'), 'sync panel has no shared config block');
   assert(!syncSec.includes('已启动的实例') && !syncSec.includes('gInstanceTable'), 'sync panel has no running instances block');
-  // 四、接口设置弹窗去掉「已启动的实例」
+  // 四、接口设置弹窗去掉「已启动的实例」；V11.13 起也去掉「共享配置状态」
   const settingsSec = html.slice(html.indexOf('async function renderSettingsPanel'), html.indexOf('// ---- 弹窗 2'));
-  assert(settingsSec.includes('gSharedBlock'), 'settings panel keeps shared config status');
+  assert(!settingsSec.includes('gSharedBlock') && !settingsSec.includes('共享配置状态') && !settingsSec.includes('gClearCfg'), 'settings panel has no shared config block');
   assert(!settingsSec.includes('已启动的实例') && !settingsSec.includes('gInstanceTable'), 'settings panel has no running instances block');
   assert(!html.includes('已启动的实例'), 'no panel shows the running instances section');
+});
+
+test('V11.13 UI: instance nav hides overview/system, settings drops shared-config, modal scroll lock, window icon', () => {
+  const c = read('naver-api/console/index.html');
+  assert.deepEqual([...c.matchAll(/<button data-tab="([^"]+)"/g)].map((m) => m[1]), ['task'], 'instance sidebar only shows task platform');
+  assert(c.includes("let current='task';"), 'instance console lands on task platform');
+  assert(c.includes('<button data-tab="task" class="active">任务平台</button>'), 'task tab active by default');
+  assert(!c.includes('data-tab="overview"') && !c.includes('data-tab="system"'), 'overview/system tabs not rendered');
+  const html = read('windows/gui/index.html');
+  assert(!html.includes('gSharedBlock(c)+') && !html.includes('共享配置状态') && !html.includes('id="gClearCfg"'), 'settings panel removed shared config status block');
+  // 弹窗打开时锁定背景滚动，关闭后恢复
+  assert(html.includes('html.modal-open,body.modal-open{overflow:hidden}'), 'modal-open CSS locks scrolling');
+  assert(html.includes('function syncModalScroll()') && html.includes("document.querySelector('.mask.show')"), 'detects any open modal');
+  assert(html.includes('new MutationObserver(syncModalScroll)') && html.includes("attributeFilter:['class']"), 'watches mask visibility changes');
+  assert(html.includes("classList.toggle('modal-open',open)"), 'toggles scroll lock on html/body');
+  // 右上角安装路径按钮与标签栏最左上角图标已移除
+  assert(!html.includes('id="changeDirBtn"') && !html.includes('更改运行时安装目录'), 'install-path header button removed');
+  const shell = read('windows/gui/shell.html');
+  assert(!shell.includes('brandLogo') && !shell.includes('brandlogo') && !shell.includes('__LOGO__'), 'shell tab bar brand logo removed');
+  assert(!shell.includes('openChangeDir') && !shell.includes('change-install-dir'), 'shell no longer handles change-install-dir');
+  // 原生窗体左上角标题栏设置应用图标（RT_GROUP_ICON 资源 ID 1）
+  const go = read('launcher/main.go');
+  assert(go.includes('webview.NewWithOptions(webview.WebViewOptions{') && go.includes('WindowOptions: webview.WindowOptions{IconId: 1}'), 'native window gets app icon');
 });

@@ -18,8 +18,6 @@
 .tab .x:hover{background:rgba(0,0,0,.12);opacity:1}
 .tabbar .add{width:26px;height:26px;border:none;background:transparent;color:#c7d0dd;cursor:pointer;border-radius:6px;font-size:18px;margin-bottom:2px;flex:none}
 .tabbar .add:hover{background:rgba(255,255,255,.12)}
-.tabbar .brandlogo{width:26px;height:26px;border-radius:6px;object-fit:contain;background:#fff;margin:0 6px 5px 2px;flex:none;cursor:pointer}
-.tabbar .brandlogo:hover{outline:2px solid rgba(255,255,255,.35)}
 .tabbar .scrollbtn{width:24px;height:26px;border:none;background:rgba(255,255,255,.08);color:#e6edf7;cursor:pointer;border-radius:6px;font-size:16px;margin-bottom:2px;flex:none;display:grid;place-items:center;line-height:1}
 .tabbar .scrollbtn:hover{background:rgba(255,255,255,.2)}
 .tabbar .scrollbtn:disabled{opacity:.28;cursor:default;background:rgba(255,255,255,.04)}
@@ -61,7 +59,6 @@
 <body>
 <div class="app">
   <div class="tabbar" id="tabbar">
-    <img class="brandlogo" id="brandLogo" src="__LOGO__" alt="Naver API" title="更改安装路径">
     <button class="scrollbtn" id="tabLeft" title="向左滚动标签">‹</button>
     <div class="tabs" id="tabs"></div>
     <button class="scrollbtn" id="tabRight" title="向右滚动标签">›</button>
@@ -84,7 +81,6 @@
 <script>
 const TOKEN='__GUI_TOKEN__';
 const PORT=__GUI_PORT__;
-const LOGO='__LOGO__';
 const $=id=>document.getElementById(id);
 const tabs=[];let activeId=null,seq=0;
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -194,8 +190,6 @@ window.addEventListener('message',(e)=>{
     toast('已打开实例 '+portOf(d.url));
   }else if(d.type==='app-exit'){
     appExit();
-  }else if(d.type==='change-install-dir'){
-    openChangeDir();
   }
 });
 
@@ -210,14 +204,6 @@ function forwardExitRequest(retry = 0){
   toast('总控台尚未就绪，请稍后再关闭窗口');
 }
 window.__naverRequestExit = ()=>forwardExitRequest();
-
-// 调用 Go 启动器暴露的绑定：重新打开安装向导以更改运行时目录。
-function openChangeDir(){
-  try{
-    if(typeof window.changeInstallDir==='function'){window.changeInstallDir();return}
-  }catch{}
-  toast('此模式下不支持更改安装路径');
-}
 
 function appExit(){
   try{if(typeof window.exitApp==='function'){window.exitApp();return}}catch{}
@@ -239,7 +225,6 @@ $('tabs').addEventListener('wheel',(e)=>{
   if(box.scrollWidth>box.clientWidth+1){e.preventDefault();box.scrollLeft+=(e.deltaY||e.deltaX)}
 },{passive:false});
 window.addEventListener('resize',()=>{updateScrollBtns();ensureActiveVisible()});
-$('brandLogo').onclick=openChangeDir;
 $('addBtn').onclick=()=>{const h=tabs.find(t=>t.home);if(h)activate(h.id);else makeTab('总控台','/',{home:true})};
 $('allTabsBtn').onclick=(e)=>{e.stopPropagation();if($('tabMenu').classList.contains('show'))closeMenu();else openMenu()};
 $('tmSearch').oninput=renderMenu;

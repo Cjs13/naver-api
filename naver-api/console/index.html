@@ -78,9 +78,7 @@ pre{background:#111827;color:#e5e7eb;padding:16px;border-radius:10px;overflow:au
 <div id="app" class="layout hidden">
   <aside class="sidebar">
     <div class="logo"><img src="__LOGO__" alt="Naver API"><span>Naver API</span></div>
-    <button data-tab="overview" class="active">概览</button>
-    <button data-tab="task">任务平台</button>
-    <button data-tab="system">系统设置</button>
+    <button data-tab="task" class="active">任务平台</button>
     <div class="foot">本地运行 · 127.0.0.1</div>
   </aside>
   <main class="main">
@@ -105,7 +103,7 @@ if(AUTO_TOKEN && AUTO_TOKEN.length>20){
   localStorage.setItem(TKEY,AUTO_TOKEN);
 }
 let token=localStorage.getItem(TKEY)||'';
-let current='overview';
+let current='task';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -161,7 +159,7 @@ async function renderOverview(){
   -H "Content-Type: application/json" \\
   -d '{"query":"无线耳机"}' \\
   http://127.0.0.1:${o.port}/v1/search</pre>
-        <div class="row" style="margin-top:14px"><button class="btn" onclick="document.querySelector('[data-tab=task]').click()">进入任务平台</button><button class="btn ghost" onclick="document.querySelector('[data-tab=system]').click()">系统设置</button></div>
+        <div class="row" style="margin-top:14px"><button class="btn" onclick="document.querySelector('[data-tab=task]').click()">进入任务平台</button></div>
       </div>`;
   }catch(e){$('content').innerHTML='<div class="card"><span class="tag err">'+esc(e.message)+'</span></div>';}
 }

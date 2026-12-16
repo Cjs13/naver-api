@@ -44,6 +44,8 @@ tbody tr:hover{background:#fafcff}
 .muted{color:var(--muted);font-size:12px}
 .mask{position:fixed;inset:0;background:rgba(15,25,45,.45);display:none;align-items:center;justify-content:center;z-index:50}
 .mask.show{display:flex}
+/* V11.13：弹窗打开时禁止背景页面滚动，关闭弹窗后恢复 */
+html.modal-open,body.modal-open{overflow:hidden}
 /* 确认框与退出确认必须始终盖在功能弹窗（同为基础 .mask）之上 */
 #mask{z-index:80}
 #exitMask{z-index:85}
@@ -107,7 +109,6 @@ tbody tr:hover{background:#fafcff}
   <div class="spacer"></div>
   <div class="chip" id="sumChip">加载中...</div>
   <button class="ghost mini" id="refreshBtn" title="刷新实例状态">↻ 刷新</button>
-  <button class="ghost mini" id="changeDirBtn" title="更改运行时安装目录">安装路径</button>
   <button class="danger mini" id="exitBtn" title="关闭总控台服务">退出</button>
 </header>
 
@@ -228,6 +229,15 @@ function log(msg,kind=''){
 }
 let confirmFn=null;
 function confirmBox(title,msg,fn){$('mTitle').textContent=title;$('mMessage').innerHTML=msg;confirmFn=fn;$('mask').classList.add('show')}
+// V11.13：任意弹窗（确认框/退出确认/狂抢参数/功能弹窗）打开时锁定页面滚动，全部关闭后恢复。
+function syncModalScroll(){
+  const open=!!document.querySelector('.mask.show');
+  document.documentElement.classList.toggle('modal-open',open);
+  document.body.classList.toggle('modal-open',open);
+}
+const modalObserver=new MutationObserver(syncModalScroll);
+document.querySelectorAll('.mask').forEach(m=>modalObserver.observe(m,{attributes:true,attributeFilter:['class']}));
+syncModalScroll();
 $('mCancel').onclick=()=>{$('mask').classList.remove('show');confirmFn=null};
 $('mOk').onclick=async()=>{$('mask').classList.remove('show');const f=confirmFn;confirmFn=null;if(f)await f()};
 
@@ -462,11 +472,6 @@ $('rmOk').onclick=()=>{
 };
 $('rushStopAllBtn').onclick=()=>confirmBox('停止狂抢任务','对所有运行中实例发送停止指令：<b>不再抢新任务</b>，剩余任务按领取时间早优先收尾提交（单任务重试 3 次、轮循重试），任务表清零才真正停止。',()=>taskEngineAll('rush','stop'));
 
-$('changeDirBtn').onclick=()=>{
-  // 内置窗口：通知壳页调用 Go 绑定的目录选择；独立浏览器模式无此能力，给出提示。
-  if(window.parent!==window){window.parent.postMessage({type:'change-install-dir'},'*');log('已请求更改安装路径');}
-  else{toast('更改安装路径需在内置软件窗口中使用','err')}
-};
 // ===== 退出确认：必须先停止全部实例，才能正式关闭程序 =====
 let exitBusy=false;
 async function runningCount(){const d=await api('/api/state');return (d.instances||[]).filter(x=>x.running).length}
@@ -622,22 +627,6 @@ $('batchSchedBtn').onclick=()=>openPanel('batch');
 $('batchQueryBtn').onclick=()=>openPanel('batchQuery');
 
 // ---- 弹窗 1：接口设置（实例控制台「接口设置」全部功能）----
-function gSharedBlock(c){
-  const cfg=c.sharedConfig;
-  return '<div class="psec"><h4>共享配置状态</h4>'+
-    '<div class="note">接口设置、定时任务、批量查询定时任务与请求头写入共享后，所有实例（含以后新建的）立即生效；管理员 Token 保持各实例独立，不会覆盖。</div>'+
-    '<div class="row">'+
-    '<button class="btn ghost" id="gClearCfg" '+(c.sharedEnabled?'':'disabled')+'>清除共享配置（恢复各实例独立）</button><span class="hint" id="gSyncHint"></span></div>'+
-    '<div style="margin-top:12px">'+gTag(c.sharedEnabled?'已启用共享配置':'未启用共享配置（各实例独立）',c.sharedEnabled?'ok':'warn')+
-    (cfg&&cfg.sourceInstance?' <span class="hint">最后配置来源：'+esc(cfg.sourceInstance)+' · '+esc(String(cfg.updatedAt||'').slice(0,19).replace('T',' '))+'</span>':'')+'</div>'+
-    (cfg?'<pre>'+esc(JSON.stringify(cfg,null,2))+'</pre>':'<div class="hint">在弹窗里配置好后保存，即自动写入共享配置。</div>')+'</div>';
-}
-function gBindShared(){
-  const clear=$('gClearCfg');if(clear)clear.onclick=()=>confirmBox('清除共享配置','确认清除共享配置？所有实例将恢复使用自己的本地配置。',async()=>{
-    try{await api('/api/console/shared-config/clear',{},'POST');toast('已清除共享配置','ok');if(panelName)openPanel(panelName);}
-    catch(e){toast('清除失败: '+e.message,'err');}
-  });
-}
 async function renderSettingsPanel(c){
   const sh=c.sharedHeaders||{},s=c.settings||{};
   $('panelBody').innerHTML=
@@ -649,7 +638,6 @@ async function renderSettingsPanel(c){
     '<div class="hint" id="gShHint">'+(sh.enabled?'当前共享 '+Object.keys(sh.headers||{}).length+' 个字段':'尚未配置共享请求头')+'</div>'+
     '<div class="row" style="margin-top:12px"><button class="btn" id="gShApply">应用到所有实例</button>'+
     '<button class="btn ghost" id="gShClear" '+(sh.enabled?'':'disabled')+'>清除共享（恢复各实例独立）</button></div></div>'+
-    gSharedBlock(c)+
     '<div class="psec"><h4>请求头解析与接口参数</h4>'+
     '<label>从浏览器快速粘贴（DevTools → 右键请求 → Copy as cURL）</label>'+
     '<textarea id="gCurl" rows="3" placeholder="curl \'https://search.shopping.naver.com/...\' -H \'cookie: ...\'"></textarea>'+
@@ -662,7 +650,6 @@ async function renderSettingsPanel(c){
       '<input type="checkbox" id="gDemo" '+(s.demo?'checked':'')+'>'+
     '</div>'+
     '<div class="row" style="margin-top:14px"><button class="btn" id="gSaveSettings">保存接口参数（应用到所有实例）</button><span class="hint" id="gSaveHint"></span></div></div>';
-  gBindShared();
   const apply=async()=>{
     let headers;try{headers=JSON.parse($('gShText').value||'{}');}catch{toast('共享请求头不是合法 JSON','err');return;}
     if(!headers||typeof headers!=='object'||Array.isArray(headers)){toast('共享请求头必须是 JSON 对象','err');return;}
