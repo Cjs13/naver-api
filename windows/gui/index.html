@@ -137,8 +137,9 @@ tbody tr:hover{background:#fafcff}
       <button class="ghost" id="schedulerBtn">定时任务</button>
       <button class="ghost" id="syncBtn">账号同步登录</button>
       <button class="ghost" id="batchSchedBtn">批量查询定时任务</button>
+      <button class="ghost" id="batchQueryBtn">批量查询</button>
     </div>
-    <div class="muted" style="margin-top:10px">多开会自动分配空闲端口与实例名；控制台打开即自动登录，无需输入 Token。「开启/停止自动循环」与「开启/停止狂抢任务」对所有运行中实例一键生效；点「停止」后<b>不再领取新任务，剩余任务按领取时间早优先收尾提交，任务表清零才真正停止</b>。四个设置按钮打开对应弹窗，配置写入共享后对所有实例（含以后新建的）统一生效。</div>
+    <div class="muted" style="margin-top:10px">多开会自动分配空闲端口与实例名；控制台打开即自动登录，无需输入 Token。「开启/停止自动循环」与「开启/停止狂抢任务」对所有运行中实例一键生效；点「停止」后<b>不再领取新任务，剩余任务按领取时间早优先收尾提交，任务表清零才真正停止</b>。各设置按钮打开对应弹窗，配置写入共享后对所有实例（含以后新建的）统一生效。</div>
   </div>
 
   <div class="card">
@@ -584,13 +585,20 @@ const P={accounts:[],msPage:1,msPageSize:10,results:null,schedules:[],draft:null
 async function getCfg(){return await api('/api/console/config')}
 async function proxy(method,path,body){
   const d=await api('/api/console/proxy',{method,path,body});
-  const r=d.result||{};if(!r.ok)throw new Error(r.error||'实例代理请求失败');return r.data||{};
+  const r=d.result||{};
+  if(!r.ok){
+    const de=r.data&&r.data.error;
+    const msg=(de&&(de.message||de.code))||(typeof de==='string'?de:'')||r.error||'实例代理请求失败';
+    throw new Error(msg);
+  }
+  return r.data||{};
 }
 const PANELS={
   settings:{title:'接口设置 · 所有实例统一',render:renderSettingsPanel},
   scheduler:{title:'定时任务 · 自动循环 / 狂抢任务',render:renderSchedulerPanel},
   sync:{title:'账号同步登录',render:renderSyncPanel},
   batch:{title:'批量查询定时任务（可定多个）',render:renderBatchPanel},
+  batchQuery:{title:'批量查询',render:renderBatchQueryPanel},
 };
 async function openPanel(name){
   const p=PANELS[name];if(!p)return;
@@ -611,6 +619,7 @@ $('settingsBtn').onclick=()=>openPanel('settings');
 $('schedulerBtn').onclick=()=>openPanel('scheduler');
 $('syncBtn').onclick=()=>openPanel('sync');
 $('batchSchedBtn').onclick=()=>openPanel('batch');
+$('batchQueryBtn').onclick=()=>openPanel('batchQuery');
 
 // ---- 弹窗 1：接口设置（实例控制台「接口设置」全部功能）----
 function gSharedBlock(c){
@@ -652,8 +661,7 @@ async function renderSettingsPanel(c){
       '<input id="gMaxPages" type="hidden" value="'+(s.maxPages??10)+'">'+
       '<input type="checkbox" id="gDemo" '+(s.demo?'checked':'')+'>'+
     '</div>'+
-    '<div class="row" style="margin-top:14px"><button class="btn" id="gSaveSettings">保存接口参数（应用到所有实例）</button><span class="hint" id="gSaveHint"></span></div></div>'+
-    '<div class="psec"><h4>已启动的实例</h4><div id="gInst">'+gInstanceTable(c.instances)+'</div></div>';
+    '<div class="row" style="margin-top:14px"><button class="btn" id="gSaveSettings">保存接口参数（应用到所有实例）</button><span class="hint" id="gSaveHint"></span></div></div>';
   gBindShared();
   const apply=async()=>{
     let headers;try{headers=JSON.parse($('gShText').value||'{}');}catch{toast('共享请求头不是合法 JSON','err');return;}
@@ -783,15 +791,12 @@ function gMsResultHtml(){
 }
 async function renderSyncPanel(c){
   $('panelBody').innerHTML=
-    gSharedBlock(c)+
     '<div class="psec"><h4>导入 xlsx 账号 → 一键登录所有实例的任务平台</h4>'+
     '<div class="row"><div style="flex:1;min-width:240px"><label>账号表格（xlsx，含「账号」「密码」列，选中即解析）</label><input id="msFile" type="file" accept=".xlsx,.xls"></div></div>'+
     '<div class="hint" id="msImportInfo">账号按顺序<b>一一对应</b>分配给运行中的实例；账号不足时只登录前 N 个实例，<b>不会重复登录同一账号</b>。导入的账号可分页查看。每个实例用自己的 Token 登录，登录态只留在该实例进程内。</div>'+
     '<div id="msMapping" style="margin-top:12px">'+gMsMappingHtml()+'</div>'+
     '<div class="row" style="margin-top:12px"><button class="btn" id="msLoginBtn" '+(P.accounts.length&&gMsTargets().length?'':'disabled')+'>一键登录所有实例</button><button class="btn ghost" id="msRefreshBtn">刷新实例列表</button></div>'+
-    '<div id="msResult" style="margin-top:12px">'+gMsResultHtml()+'</div></div>'+
-    '<div class="psec"><h4>已启动的实例</h4>'+gInstanceTable(c.instances)+'</div>';
-  gBindShared();
+    '<div id="msResult" style="margin-top:12px">'+gMsResultHtml()+'</div></div>';
   $('msMapping').addEventListener('click',(e)=>{
     const b=e.target.closest('button[data-mpg]');if(!b||b.disabled)return;
     const pages=Math.max(1,Math.ceil(P.accounts.length/P.msPageSize));const kind=b.dataset.mpg;
@@ -959,6 +964,122 @@ async function renderBatchPanel(c){
   await gLoadBpStatus();
 }
 
+// ---- 弹窗 5：批量查询（V11.12 从实例控制台左侧导航搬到总控台）----
+const BQ={accounts:[],rows:[],running:false};
+function gBqRowsHtml(){
+  if(!BQ.rows.length)return '<span class="hint">尚未查询。导入账号并选择时间范围后点击「开始查询」。</span>';
+  const head='<table><thead><tr><th>#</th><th>账号</th><th>密码</th><th>使用人员</th><th>已完成数</th><th>总完成数</th><th>完成率</th><th>时间范围</th><th>状态</th></tr></thead><tbody>';
+  const body=BQ.rows.map((r,i)=>{
+    const rate=parseFloat(r.rate);
+    const cls=rate>=80?'ok':(rate>=50?'warn':'err');
+    return '<tr><td>'+(i+1)+'</td><td class="mono">'+esc(r.user)+'</td><td class="mono">'+esc(r.pwd)+'</td><td>'+esc(r.owner||'-')+'</td>'+
+      '<td>'+(r.error?'—':esc(String(r.completed??0)))+'</td><td>'+(r.error?'—':esc(String(r.total??0)))+'</td>'+
+      '<td>'+(r.error?'—':gTag(r.rate,cls))+'</td><td>'+esc((r.st||'')+' ~ '+(r.et||''))+'</td>'+
+      '<td>'+(r.error?'<span title="'+esc(r.error)+'">'+gTag('失败','err')+'</span>':gTag('成功','ok'))+'</td></tr>';
+  }).join('');
+  return head+body+'</tbody></table>';
+}
+function gBqSetRange(mode){
+  const n=new Date();
+  let st,et;
+  if(mode==='month'){st=new Date(n.getFullYear(),n.getMonth(),1,0,0,0);et=new Date(n.getFullYear(),n.getMonth()+1,0,23,59,59);}
+  else{st=new Date(n.getFullYear(),n.getMonth(),n.getDate(),0,0,0);et=new Date(n.getFullYear(),n.getMonth(),n.getDate(),23,59,59);}
+  if($('bqSt'))$('bqSt').value=gFmtLocal(st);
+  if($('bqEt'))$('bqEt').value=gFmtLocal(et);
+}
+function gBqProgress(text,ratio){
+  if($('bqProgress'))$('bqProgress').textContent=text;
+  if($('bqBarFill'))$('bqBarFill').style.width=Math.round(Math.max(0,Math.min(1,ratio||0))*100)+'%';
+}
+async function renderBatchQueryPanel(){
+  const def=gTodayRange();
+  $('panelBody').innerHTML=
+    '<div class="psec"><h4>1. 导入账号表格（xlsx）</h4>'+
+    '<div class="row"><div style="flex:1;min-width:240px"><label>账号文件</label><input id="bqFile" type="file" accept=".xlsx,.xls"></div></div>'+
+    '<div class="hint" id="bqImportInfo">选择文件后自动解析。表格需含「账号」「密码」两列，「使用人员」列可选（会带入查询结果与导出表）；也兼容 account/user/username、password/pwd、使用人/owner 表头。</div></div>'+
+    '<div class="psec"><h4>2. 选择时间范围</h4>'+
+    '<div class="row"><div class="field"><label>起始时间</label><input id="bqSt" type="datetime-local" step="1" value="'+esc(def.st)+'"></div>'+
+    '<div class="field"><label>结束时间</label><input id="bqEt" type="datetime-local" step="1" value="'+esc(def.et)+'"></div>'+
+    '<button class="btn ghost" id="bqTodayBtn">今天</button><button class="btn ghost" id="bqMonthBtn">本月</button></div>'+
+    '<div class="note">通过运行中的实例逐账号串行查询：每个账号会先用其账号密码登录再查询，不占用「任务平台」当前登录态。</div></div>'+
+    '<div class="psec"><h4>3. 开始查询</h4>'+
+    '<div class="row"><button class="btn" id="bqRunBtn">开始查询</button><button class="btn ghost" id="bqStopBtn">停止</button><span class="hint" id="bqProgress">已导入 '+BQ.accounts.length+' 个账号</span></div>'+
+    '<div style="margin-top:10px;height:8px;background:var(--line);border-radius:4px;overflow:hidden"><div id="bqBarFill" style="height:100%;width:0;background:var(--brand)"></div></div></div>'+
+    '<div class="psec"><h4>4. 查询结果 &amp; 导出</h4>'+
+    '<div class="row" style="margin-bottom:10px"><button class="btn" id="bqExportBtn">导出 xlsx</button><span class="hint">导出列：时间范围、已完成数、总完成数、完成率、账号、密码、使用人员</span></div>'+
+    '<div id="bqResult">'+gBqRowsHtml()+'</div></div>';
+  if(BQ.accounts.length)$('bqImportInfo').innerHTML=gTag('已导入 '+BQ.accounts.length+' 个账号','ok');
+  $('bqTodayBtn').onclick=()=>gBqSetRange('today');
+  $('bqMonthBtn').onclick=()=>gBqSetRange('month');
+  $('bqFile').onchange=async()=>{
+    const f=$('bqFile').files[0];if(!f)return;
+    $('bqImportInfo').innerHTML='<span class="hint">正在解析 '+esc(f.name)+' ...</span>';
+    try{
+      const r=await proxy('POST','/api/batch/parse',{file:await gFileB64(f)});
+      BQ.accounts=r.accounts||[];BQ.rows=[];
+      $('bqResult').innerHTML=gBqRowsHtml();
+      $('bqImportInfo').innerHTML=gTag('已导入 '+r.total+' 个账号','ok')+' <span class="hint">（工作表：'+esc(r.sheet||'-')+'）</span>';
+      gBqProgress('已导入 '+BQ.accounts.length+' 个账号',0);
+      toast('成功导入 '+r.total+' 个账号','ok');log('总控台批量查询导入账号 '+r.total+' 个','ok');
+    }catch(e){
+      const hint={EMPTY_FILE:'文件为空',INVALID_XLSX:'不是有效的 xlsx 文件',NO_ACCOUNTS_FOUND:'未找到账号数据（需含账号/密码列）'}[e.message]||e.message;
+      $('bqImportInfo').innerHTML=gTag('导入失败：'+hint,'err');toast('导入失败：'+hint,'err');
+    }
+  };
+  $('bqRunBtn').onclick=()=>gBqRun();
+  $('bqStopBtn').onclick=()=>{if(!BQ.running){toast('当前没有正在进行的查询');return;}BQ.running=false;toast('已请求停止，当前账号查询完成后中断');};
+  $('bqExportBtn').onclick=()=>gBqExport();
+}
+async function gBqRun(){
+  if(BQ.running){toast('查询进行中');return;}
+  if(!BQ.accounts.length){toast('请先导入账号','err');return;}
+  const st=gNormalizeQueryTime($('bqSt').value),et=gNormalizeQueryTime($('bqEt').value);
+  if(!st||!et){toast('请选择起始和结束时间','err');return;}
+  if(st>et){toast('起始时间不能晚于结束时间','err');return;}
+  BQ.running=true;BQ.rows=[];
+  const total=BQ.accounts.length;
+  const runBtn=$('bqRunBtn');if(runBtn){runBtn.disabled=true;runBtn.textContent='查询中...';}
+  try{
+    for(let i=0;i<total;i++){
+      if(!BQ.running)break;
+      const acc=BQ.accounts[i];
+      gBqProgress('查询中 '+(i+1)+' / '+total+'：'+acc.user,i/total);
+      try{
+        const d=await proxy('POST','/api/batch/query',{user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et});
+        BQ.rows.push(d.row||{user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:d.error||'查询失败'});
+      }catch(e){
+        BQ.rows.push({user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:e.message});
+      }
+      if($('bqResult'))$('bqResult').innerHTML=gBqRowsHtml();
+    }
+    const ok=BQ.rows.filter(r=>!r.error).length;
+    const stopped=BQ.rows.length<total;
+    gBqProgress((stopped?'已停止：':'查询完成：')+'成功 '+ok+' / '+BQ.rows.length,BQ.rows.length/total);
+    toast(stopped?'批量查询已停止':'批量查询完成',stopped?'':'ok');
+    log('总控台批量查询：成功 '+ok+' / '+BQ.rows.length,ok?'ok':'');
+  }finally{
+    BQ.running=false;
+    const rb=$('bqRunBtn');if(rb){rb.disabled=false;rb.textContent='开始查询';}
+  }
+}
+async function gBqExport(){
+  if(!BQ.rows.length){toast('暂无查询结果可导出','err');return;}
+  const st=gNormalizeQueryTime($('bqSt')?.value||''),et=gNormalizeQueryTime($('bqEt')?.value||'');
+  try{
+    const r=await proxy('POST','/api/batch/export',{rows:BQ.rows,st,et});
+    if(!r.file)throw new Error(r.error||'导出失败');
+    const bin=atob(r.file);
+    const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;a.download=r.filename||('账号统计_'+(st||'').slice(0,10)+'_'+(et||'').slice(0,10)+'.xlsx');
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    toast('已导出 xlsx','ok');log('总控台批量查询导出 xlsx','ok');
+  }catch(e){toast('导出失败：'+e.message,'err');}
+}
 
 setInterval(()=>{if($('autoRefresh').checked)load()},3000);
 log('总控台已就绪');load();

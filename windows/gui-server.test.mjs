@@ -283,3 +283,22 @@ test('V11.11 drain aggregation endpoints report instances and forward round-robi
     await call('/api/stop', {instance: name, port});
   });
 });
+
+test('V11.12 console proxy supports batch query endpoints on running instance', {concurrency: false}, async () => {
+  await withServer(async ({call}) => {
+    const port = await freePort();
+    const name = 'bq' + Math.floor(Math.random() * 100000);
+    await call('/api/start', {instance: name, port});
+    const st = '2026-12-16 00:00:00', et = '2026-12-16 23:59:59';
+    const exp = await call('/api/console/proxy', {method: 'POST', path: '/api/batch/export', body: {
+      rows: [{user: 'u1', pwd: 'p1', owner: '测试员', st, et, total: 10, completed: 8, rate: '80.0%'}], st, et,
+    }});
+    assert.equal(exp.ok, true, JSON.stringify(exp));
+    assert.equal(exp.result.ok, true, JSON.stringify(exp.result));
+    assert.ok(exp.result.data && exp.result.data.file, 'xlsx base64 returned through proxy');
+    assert.match(exp.result.data.filename, /\.xlsx$/);
+    const bad = await call('/api/console/proxy', {method: 'POST', path: '/api/batch/parse', body: {file: 'bm90LXhsc3g='}});
+    assert.equal(bad.result.ok, false, 'invalid xlsx reports failure through proxy');
+    await call('/api/stop', {instance: name, port});
+  });
+});

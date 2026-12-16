@@ -201,3 +201,34 @@ test('V11.11 UI: hidden defaults, 2-line logs, removed sync buttons, drain notic
   assert(sv.includes("'/api/task/drain/status'") && sv.includes("'/api/task/drain/config'")
     && sv.includes('drainStopSchema'), 'drain API endpoints');
 });
+
+test('V11.12 UI: hidden instance nav items, fixed sidebar, batch query moved to control center, trimmed panels', () => {
+  const c = read('naver-api/console/index.html');
+  // 二、实例左侧导航只保留 概览 / 任务平台 / 系统设置
+  const nav = [...c.matchAll(/<button data-tab="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(nav, ['overview', 'task', 'system'], 'instance nav only shows overview/task/system');
+  assert(!c.includes('data-tab=debug') && !c.includes('data-tab=settings'), 'overview shortcuts no longer point at hidden tabs');
+  // 五、左侧导航固定不滚动，右侧内容区滚动
+  assert(c.includes('.layout{display:flex;height:100vh;overflow:hidden}'), 'app layout locks viewport height');
+  assert(c.includes('.sidebar{') && c.includes('height:100vh;overflow:hidden;position:relative'), 'sidebar fixed and non-scrollable');
+  assert(c.includes('.main{flex:1;padding:28px 34px;max-width:1180px;height:100vh;overflow-y:auto;overflow-x:hidden}'), 'main content scrolls');
+  // 一、批量查询搬到总控台（新增按钮、弹窗与全套导入/查询/导出）
+  const html = read('windows/gui/index.html');
+  assert(html.includes('id="batchQueryBtn"'), 'control center has batch query button');
+  assert(html.includes("batchQuery:{title:'批量查询',render:renderBatchQueryPanel}"), 'batch query panel registered');
+  assert(html.includes('function renderBatchQueryPanel') && html.includes('async function gBqRun') && html.includes('async function gBqExport'), 'batch query panel logic');
+  for (const ep of ['/api/batch/parse', '/api/batch/query', '/api/batch/export']) {
+    assert(html.includes("proxy('POST','" + ep + "'"), 'batch query proxies ' + ep);
+  }
+  assert(html.includes('id="bqFile"') && html.includes('id="bqSt"') && html.includes('id="bqEt"') && html.includes('id="bqExportBtn"'), 'batch query controls');
+  // 三、账号同步登录弹窗去掉「共享配置状态」「已启动的实例」
+  const syncSec = html.slice(html.indexOf('async function renderSyncPanel'), html.indexOf('// ---- 弹窗 4'));
+  assert(syncSec.length > 200, 'sync panel located');
+  assert(!syncSec.includes('gSharedBlock') && !syncSec.includes('共享配置状态'), 'sync panel has no shared config block');
+  assert(!syncSec.includes('已启动的实例') && !syncSec.includes('gInstanceTable'), 'sync panel has no running instances block');
+  // 四、接口设置弹窗去掉「已启动的实例」
+  const settingsSec = html.slice(html.indexOf('async function renderSettingsPanel'), html.indexOf('// ---- 弹窗 2'));
+  assert(settingsSec.includes('gSharedBlock'), 'settings panel keeps shared config status');
+  assert(!settingsSec.includes('已启动的实例') && !settingsSec.includes('gInstanceTable'), 'settings panel has no running instances block');
+  assert(!html.includes('已启动的实例'), 'no panel shows the running instances section');
+});
