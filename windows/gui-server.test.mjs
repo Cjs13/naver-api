@@ -302,3 +302,56 @@ test('V11.12 console proxy supports batch query endpoints on running instance', 
     await call('/api/stop', {instance: name, port});
   });
 });
+
+test('V11.14 console scheduler clamps and persists rush params', {concurrency: false}, async () => {
+  await withServer(async ({call}) => {
+    const r = await call('/api/console/scheduler', {scheduler: {
+      enabled: true, startTime: '2026-12-22T09:00', stopTime: '2026-12-22T18:00',
+      mode: 'rush', target: 0, intervalMs: 0,
+      maxPending: 12, takeConcurrency: 4, submitConcurrency: 8,
+    }});
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual([r.config.scheduler.maxPending, r.config.scheduler.takeConcurrency, r.config.scheduler.submitConcurrency], [12, 4, 8]);
+    const cfg = await call('/api/console/config');
+    assert.equal(cfg.scheduler.mode, 'rush');
+    assert.equal(cfg.scheduler.maxPending, 12, 'rush cap read back from shared config');
+    // 非法值回退到默认，不让前端脏数据写进共享配置。
+    const bad = await call('/api/console/scheduler', {scheduler: {
+      enabled: false, startTime: '2026-12-22T09:00', stopTime: '2026-12-22T18:00',
+      mode: 'rush', maxPending: 99, takeConcurrency: 0, submitConcurrency: 'x',
+    }});
+    assert.deepEqual([bad.config.scheduler.maxPending, bad.config.scheduler.takeConcurrency, bad.config.scheduler.submitConcurrency], [10, 1, 10]);
+  });
+});
+
+test('V11.14 console scheduler clamps and persists rush params', {concurrency: false}, async () => {
+  await withServer(async ({call}) => {
+    const r = await call('/api/console/scheduler', {scheduler: {
+      enabled: true, startTime: '2026-12-22T09:00', stopTime: '2026-12-22T18:00',
+      mode: 'rush', target: 0, intervalMs: 0,
+      maxPending: 12, takeConcurrency: 4, submitConcurrency: 8,
+    }});
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual([r.config.scheduler.maxPending, r.config.scheduler.takeConcurrency, r.config.scheduler.submitConcurrency], [12, 4, 8]);
+    const cfg = await call('/api/console/config');
+    assert.equal(cfg.scheduler.mode, 'rush');
+    assert.equal(cfg.scheduler.maxPending, 12, 'rush cap read back from shared config');
+    // 非法值回退到默认，不让前端脏数据写进共享配置。
+    const bad = await call('/api/console/scheduler', {scheduler: {
+      enabled: false, startTime: '2026-12-22T09:00', stopTime: '2026-12-22T18:00',
+      mode: 'rush', maxPending: 99, takeConcurrency: 0, submitConcurrency: 'x',
+    }});
+    assert.deepEqual([bad.config.scheduler.maxPending, bad.config.scheduler.takeConcurrency, bad.config.scheduler.submitConcurrency], [10, 1, 10]);
+  });
+});
+
+test('V11.14 console config works on a fresh install with no instances dir', {concurrency: false}, async () => {
+  await withServer(async ({call, dataRoot}) => {
+    const cfg = await call('/api/console/config');
+    assert.equal(cfg.ok, true, JSON.stringify(cfg));
+    assert.equal(cfg.scheduler.mode, 'auto');
+    assert.deepEqual([cfg.scheduler.maxPending, cfg.scheduler.takeConcurrency, cfg.scheduler.submitConcurrency], [10, 1, 10]);
+    assert.ok(cfg.sharedHeaders && cfg.settings, 'fresh install returns full console config');
+    assert.ok(dataRoot, 'isolated data root used');
+  });
+});

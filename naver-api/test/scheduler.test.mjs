@@ -198,3 +198,31 @@ test('V11.9 scheduler mode (auto/rush) is validated and drives the selected engi
   assert.equal(starts[1].mode, 'auto');
   sched.__resetSchedulerTestHooks();
 });
+
+test('V11.14 scheduler rush params are validated, persisted and drive the rush engine', () => {
+  sched.__resetSchedulerState();
+  assert.throws(() => sched.setSchedulerConfig({maxPending: 0}), /SCHED_INVALID_RUSH_PARAM/);
+  assert.throws(() => sched.setSchedulerConfig({takeConcurrency: 21}), /SCHED_INVALID_RUSH_PARAM/);
+  assert.throws(() => sched.setSchedulerConfig({submitConcurrency: 'x'}), /SCHED_INVALID_RUSH_PARAM/);
+  const def = sched.defaultSchedulerConfig();
+  assert.deepEqual([def.maxPending, def.takeConcurrency, def.submitConcurrency], [10, 1, 10]);
+  const cfg = sched.setSchedulerConfig({enabled: true, startTime: '2026-12-22T09:00', stopTime: '2026-12-22T18:00',
+    mode: 'rush', maxPending: 12, takeConcurrency: 4, submitConcurrency: 8});
+  assert.deepEqual([cfg.maxPending, cfg.takeConcurrency, cfg.submitConcurrency], [12, 4, 8]);
+  assert.deepEqual([sched.getSchedulerConfig().maxPending, sched.getSchedulerConfig().takeConcurrency], [12, 4]);
+  const starts = [];
+  let now = at('2026-12-22T08:59');
+  sched.__setSchedulerTestHooks({now: () => now, isRunning: () => false, onStart: (c) => starts.push(c), onStop: () => {}});
+  sched.__tick();
+  now = at('2026-12-22T09:00');
+  sched.__tick(); sched.__tick();
+  assert.equal(starts.length, 1);
+  assert.deepEqual([starts[0].maxPending, starts[0].takeConcurrency, starts[0].submitConcurrency], [12, 4, 8]);
+  assert.ok(sched.schedulerStatus().logs.some((l) => l.msg.includes('在途上限 12')), 'startup log records rush params');
+  // 参数变化即视为新配置，可再次触发。
+  sched.setSchedulerConfig({maxPending: 13});
+  sched.__tick();
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].maxPending, 13);
+  sched.__resetSchedulerTestHooks();
+});

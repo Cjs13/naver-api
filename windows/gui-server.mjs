@@ -21,7 +21,7 @@ const logoFile = join(here, 'gui', 'logo.b64');
 const stateDir = join(root, '.windows');
 const tokenFile = join(stateDir, 'gui-token.txt');
 const logFile = join(stateDir, 'gui-server.log');
-const VERSION = 'V11.13 内置浏览器版';
+const VERSION = 'V11.14 内置浏览器版';
 
 export const DEFAULT_GUI_PORT = 18090;
 
@@ -116,6 +116,9 @@ function openAppWindow(url) {
 
 // 实例列表：合并历史档案 + 运行态 + PID + Token 可读性，供 GUI 表格展示。
 async function stateInstances() {
+  // 全新安装时 .windows/instances 尚未创建，collectHistory 的 scandir 会 ENOENT，
+  // 导致「接口设置 / 定时任务」等弹窗首次打开失败；先确保目录存在。
+  try { mkdirSync(join(stateDir, 'instances'), {recursive: true}); } catch {}
   const all = await collectHistory();
   const rows = [];
   for (const cfg of all) {
@@ -289,7 +292,8 @@ function cleanSettings(raw = {}) {
   };
 }
 function cleanScheduler(raw = {}) {
-  const def = {enabled: false, startTime: tomorrowAt('09:00'), stopTime: tomorrowAt('18:00'), target: 0, intervalMs: 0, mode: 'auto'};
+  const def = {enabled: false, startTime: tomorrowAt('09:00'), stopTime: tomorrowAt('18:00'), target: 0, intervalMs: 0, mode: 'auto',
+    maxPending: 10, takeConcurrency: 1, submitConcurrency: 10};
   const startTime = DATETIME_RE.test(raw.startTime) ? raw.startTime : def.startTime;
   const stopTime = DATETIME_RE.test(raw.stopTime) ? raw.stopTime : def.stopTime;
   if (startTime === stopTime || stopTime < startTime) throw new Error('SCHED_INVALID_RANGE');
@@ -298,6 +302,10 @@ function cleanScheduler(raw = {}) {
     target: clampInt(raw.target, 0, 100000, 0),
     intervalMs: clampInt(raw.intervalMs, 0, 600000, 0),
     mode: raw.mode === 'rush' ? 'rush' : 'auto',
+    // V11.14：狂抢模式参数，缺省沿用默认值。
+    maxPending: clampInt(raw.maxPending, 1, 20, 10),
+    takeConcurrency: clampInt(raw.takeConcurrency, 1, 20, 1),
+    submitConcurrency: clampInt(raw.submitConcurrency, 1, 20, 10),
   };
 }
 const RANGE_MODES = new Set(['today', 'yesterday', 'month', 'last7', 'custom']);

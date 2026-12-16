@@ -410,6 +410,10 @@ app.put('/api/scheduler', {
         target: {type: 'integer', minimum: 0, maximum: 100000},
         intervalMs: {type: 'integer', minimum: 0, maximum: 600000},
         mode: {type: 'string', enum: ['auto', 'rush']},
+        // V11.14：定时任务选择「狂抢任务」时的在途上限 / 领取线程 / 提交并发。
+        maxPending: {type: 'integer', minimum: 1, maximum: 20},
+        takeConcurrency: {type: 'integer', minimum: 1, maximum: 20},
+        submitConcurrency: {type: 'integer', minimum: 1, maximum: 20},
       },
     },
   },

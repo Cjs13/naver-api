@@ -186,8 +186,8 @@ html.modal-open,body.modal-open{overflow:hidden}
     <div class="field"><label>在途上限（1~20）</label><input id="rmMaxPending" type="number" min="1" max="20" value="10"></div>
     <div class="field"><label>领取线程（1~20）</label><input id="rmTake" type="number" min="1" max="20" value="1"></div>
     <div class="field"><label>提交并发（1~20）</label><input id="rmSubmit" type="number" min="1" max="20" value="10"></div>
-    <div class="field"><label>目标数量（0=不限）</label><input id="rmTarget" type="number" min="0" max="100000" value="0"></div>
-    <div class="field"><label>任务间隔（秒）</label><input id="rmInterval" type="number" min="0" max="600" value="0"></div>
+    <!-- V11.14：目标数量 / 任务间隔不再展示，固定默认 0（不限、无间隔）。 -->
+    <input id="rmTarget" type="hidden" value="0"><input id="rmInterval" type="hidden" value="0">
     <label class="chkline"><input type="checkbox" id="rmPageParallel" checked> 多页并发加速（同一任务多个页面一次并发提交）</label>
   </div>
   <div class="row"><button class="ghost" id="rmCancel">取消</button><button class="danger" id="rmOk">确认开启</button></div>
@@ -699,21 +699,32 @@ async function renderSchedulerPanel(c){
     '<div class="pgrid" style="margin-top:14px">'+
       '<div class="field"><label>启动时间（年月日时分）</label><input id="scStart" type="datetime-local" step="60" value="'+esc(s.startTime||'')+'"></div>'+
       '<div class="field"><label>停止时间（年月日时分）</label><input id="scStop" type="datetime-local" step="60" value="'+esc(s.stopTime||'')+'"></div>'+
-      gNum('scTarget','目标数量（0=无限）',s.target,0,100000)+gNum('scInterval','任务间隔（毫秒）',s.intervalMs,0,600000)+
     '</div>'+
-    '<div class="note">到达「启动时间」自动开启所选引擎（使用上面的目标数量/间隔）；到达「停止时间」发出停止指令，<b>到停止时间就不能继续领取任务，先将已领取的任务提交完后再停止</b>。每组配置只触发一次，修改时间或参数重新保存即可再次定时。配置写入共享，所有实例统一生效；到点若任务平台未登录会记录跳过日志。</div>'+
+    // V11.14：目标数量 / 任务间隔不再展示，固定默认 0。
+    '<input id="scTarget" type="hidden" value="0"><input id="scInterval" type="hidden" value="0">'+
+    '<div class="pgrid" id="scRushFields" style="margin-top:12px;display:none">'+
+      gNum('scMaxPending','在途上限（1~20）',s.maxPending??10,1,20)+
+      gNum('scTake','领取线程（1~20）',s.takeConcurrency??1,1,20)+
+      gNum('scSubmit','提交并发（1~20）',s.submitConcurrency??10,1,20)+
+    '</div>'+
+    '<div class="note">到达「启动时间」自动开启所选引擎（选择「狂抢任务」时按上面的在途上限 / 领取线程 / 提交并发启动）；到达「停止时间」发出停止指令，<b>到停止时间就不能继续领取任务，先将已领取的任务提交完后再停止</b>。每组配置只触发一次，修改时间或参数重新保存即可再次定时。配置写入共享，所有实例统一生效；到点若任务平台未登录会记录跳过日志。</div>'+
     '<div class="row"><button class="btn" id="scSave">保存设置</button><button class="btn ghost" id="scSync">同步配置 → 全部实例</button><span class="hint" id="scHint"></span></div></div>'+
     '<div class="psec"><h4>运行状态与调度日志</h4><div id="scStatus"><span class="hint">加载中...</span></div></div>';
-  $('scModeAuto').onchange=()=>{$('scModeRush').checked=!$('scModeAuto').checked;};
-  $('scModeRush').onchange=()=>{$('scModeAuto').checked=!$('scModeRush').checked;};
+  // V11.14：控制对象二选一，狂抢模式才展示在途上限 / 领取线程 / 提交并发。
+  const syncScMode=()=>{$('scRushFields').style.display=$('scModeRush').checked?'':'none';};
+  $('scModeAuto').onchange=()=>{$('scModeRush').checked=!$('scModeAuto').checked;syncScMode();};
+  $('scModeRush').onchange=()=>{$('scModeAuto').checked=!$('scModeRush').checked;syncScMode();};
+  syncScMode();
   $('scSave').onclick=async()=>{
     let start=$('scStart').value.slice(0,16),stop=$('scStop').value.slice(0,16);
     if(!start||!stop){toast('请选择启动和停止时间','err');return;}
     if(start===stop){toast('启动和停止时间不能相同','err');return;}
     if(stop<start){toast('停止时间不能早于启动时间','err');return;}
+    const scClamp=(id,def)=>Math.min(20,Math.max(1,Number($(id).value)||def));
     const scheduler={enabled:$('scEnabled').checked,startTime:start,stopTime:stop,
-      target:Number($('scTarget').value)||0,intervalMs:Number($('scInterval').value)||0,
-      mode:$('scModeRush').checked?'rush':'auto'};
+      target:0,intervalMs:0,
+      mode:$('scModeRush').checked?'rush':'auto',
+      maxPending:scClamp('scMaxPending',10),takeConcurrency:scClamp('scTake',1),submitConcurrency:scClamp('scSubmit',10)};
     try{
       await api('/api/console/scheduler',{scheduler},'POST');
       $('scHint').innerHTML=gTag('已保存，所有实例统一生效','ok');

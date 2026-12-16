@@ -255,3 +255,34 @@ test('V11.13 UI: instance nav hides overview/system, settings drops shared-confi
   const go = read('launcher/main.go');
   assert(go.includes('webview.NewWithOptions(webview.WebViewOptions{') && go.includes('WindowOptions: webview.WindowOptions{IconId: 1}'), 'native window gets app icon');
 });
+
+test('V11.14 rush dialog and scheduler hide target/interval, mode-dependent rush params, non-negative status', () => {
+  const html = read('windows/gui/index.html');
+  // 一、狂抢启动弹窗不展示目标数量 / 任务间隔
+  assert(html.includes('id="rmTarget" type="hidden" value="0"') && html.includes('id="rmInterval" type="hidden" value="0"'),
+    'rush dialog hides target/interval with default 0');
+  // 二、定时任务弹窗同样隐藏两个输入
+  assert(html.includes('id="scTarget" type="hidden" value="0"') && html.includes('id="scInterval" type="hidden" value="0"'),
+    'scheduler panel hides target/interval with default 0');
+  assert(!html.includes('目标数量（0=无限）') && !html.includes('任务间隔（毫秒）'), 'scheduler labels removed');
+  // 三、狂抢模式才展示在途上限 / 领取线程 / 提交并发
+  assert(html.includes('id="scRushFields"') && html.includes('syncScMode'), 'rush-only field group toggled by mode');
+  for (const [id, label] of [['scMaxPending', '在途上限（1~20）'], ['scTake', '领取线程（1~20）'], ['scSubmit', '提交并发（1~20）']]) {
+    assert(html.includes("gNum('" + id + "','" + label + "'"), 'rush field ' + id + ' present');
+  }
+  assert(html.includes("mode:$('scModeRush').checked?'rush':'auto'") && html.includes('maxPending:scClamp'), 'saved scheduler carries rush params');
+  const sched = read('naver-api/src/scheduler.mjs');
+  assert(sched.includes('rushStart({...params') && sched.includes('maxPending: cfg.maxPending')
+    && sched.includes('SCHED_INVALID_RUSH_PARAM'), 'scheduler applies rush params on timed start');
+  assert(sched.includes('cfg.maxPending}|${cfg.takeConcurrency}|${cfg.submitConcurrency}'), 'rush params in config signature');
+  const gs = read('windows/gui-server.mjs');
+  assert(gs.includes('maxPending: clampInt(raw.maxPending, 1, 20, 10)'), 'GUI server clamps rush params');
+  const sv = read('naver-api/src/server.mjs');
+  assert(sv.includes('maxPending: {type: \'integer\', minimum: 1, maximum: 20}'), 'scheduler PUT schema accepts rush params');
+  // 四、停止后在途任务 / 正在领取不为负
+  const tp = read('naver-api/src/task-platform.mjs');
+  assert(tp.includes('rushReleaseReserved') && tp.includes('Math.max(0, rushTakeReserved + rushQueue.length + rushActive.size)')
+    && tp.includes('taking: Math.max(0, rushTakeReserved)'), 'backend clamps reserved/in-flight counters');
+  const c = read('naver-api/console/index.html');
+  assert(c.includes('const pending=Math.max(0,Number(s.pending)||0),taking=Math.max(0,Number(s.taking)||0);'), 'instance console clamps displayed counters');
+});

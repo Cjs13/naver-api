@@ -31,8 +31,12 @@ function callStart(cfg) {
   const mode = cfg.mode === 'rush' ? 'rush' : 'auto';
   if (testHooks?.onStart) { testHooks.onStart(cfg); return; }
   const params = {target: cfg.target, intervalMs: cfg.intervalMs};
-  if (mode === 'rush') rushStart(params);
-  else autoStart(params);
+  if (mode === 'rush') {
+    // V11.14：定时任务选择「狂抢任务」时可配置在途上限 / 领取线程 / 提交并发。
+    rushStart({...params,
+      maxPending: cfg.maxPending, takeConcurrency: cfg.takeConcurrency,
+      submitConcurrency: cfg.submitConcurrency, pageParallel: true});
+  } else autoStart(params);
 }
 function callStop(mode = 'auto') {
   if (testHooks?.onStop) { testHooks.onStop(mode); return; }
@@ -58,7 +62,8 @@ function defaultDateAt(hhmm) {
   return `${localDateKey(d)}T${hhmm}`;
 }
 export function defaultSchedulerConfig() {
-  return {enabled: false, startTime: defaultDateAt('09:00'), stopTime: defaultDateAt('18:00'), target: 0, intervalMs: 0, mode: 'auto'};
+  return {enabled: false, startTime: defaultDateAt('09:00'), stopTime: defaultDateAt('18:00'), target: 0, intervalMs: 0, mode: 'auto',
+    maxPending: 10, takeConcurrency: 1, submitConcurrency: 10};
 }
 
 // 旧版配置是 HH:mm（每天重复）；升级后迁移为「今天/明天」的该时刻，避免突然失效。
@@ -89,12 +94,21 @@ export function getSchedulerConfig() {
     target: Number.isInteger(s.target) ? s.target : base.target,
     intervalMs: Number.isInteger(s.intervalMs) ? s.intervalMs : base.intervalMs,
     mode: s.mode === 'rush' ? 'rush' : 'auto',
+    maxPending: rushInt(s.maxPending, base.maxPending),
+    takeConcurrency: rushInt(s.takeConcurrency, base.takeConcurrency),
+    submitConcurrency: rushInt(s.submitConcurrency, base.submitConcurrency),
   };
+}
+
+// V11.14：狂抢参数限定 1~20，非法/缺失回退默认值，避免旧配置启动失败。
+function rushInt(v, def) {
+  return Number.isInteger(v) && v >= 1 && v <= 20 ? v : def;
 }
 
 // 配置签名：时间或参数变化即视为新任务，允许重新触发。
 function configSig(cfg) {
-  return `${cfg.startTime}|${cfg.stopTime}|${cfg.target}|${cfg.intervalMs}|${cfg.mode}`;
+  return `${cfg.startTime}|${cfg.stopTime}|${cfg.target}|${cfg.intervalMs}|${cfg.mode}`
+    + `|${cfg.maxPending}|${cfg.takeConcurrency}|${cfg.submitConcurrency}`;
 }
 
 function validateDateTime(v) {
@@ -115,7 +129,13 @@ export function setSchedulerConfig(patch = {}) {
     target: patch.target !== undefined ? patch.target : cur.target,
     intervalMs: patch.intervalMs !== undefined ? patch.intervalMs : cur.intervalMs,
     mode: patch.mode !== undefined ? patch.mode : cur.mode,
+    maxPending: patch.maxPending !== undefined ? patch.maxPending : cur.maxPending,
+    takeConcurrency: patch.takeConcurrency !== undefined ? patch.takeConcurrency : cur.takeConcurrency,
+    submitConcurrency: patch.submitConcurrency !== undefined ? patch.submitConcurrency : cur.submitConcurrency,
   };
+  for (const key of ['maxPending', 'takeConcurrency', 'submitConcurrency']) {
+    if (!Number.isInteger(next[key]) || next[key] < 1 || next[key] > 20) throw new Error('SCHED_INVALID_RUSH_PARAM');
+  }
   if (!validateDateTime(next.startTime) || !validateDateTime(next.stopTime)) throw new Error('SCHED_INVALID_TIME');
   if (next.startTime === next.stopTime) throw new Error('SCHED_SAME_TIME');
   if (next.stopTime < next.startTime) throw new Error('SCHED_INVALID_RANGE');
@@ -139,8 +159,10 @@ function doStart(cfg) {
   try {
     if (isRunning(cfg.mode)) { schedLog(`到启动时间，但${label}已在运行，跳过`, 'warn'); fire('skip', `${label}已在运行`); return; }
     callStart(cfg);
-    schedLog(`已到启动时间 ${cfg.startTime}，${label}已启动（目标 ${cfg.target}，间隔 ${cfg.intervalMs}ms）`, 'ok');
-    fire('start', `mode=${cfg.mode} target=${cfg.target} intervalMs=${cfg.intervalMs}`);
+    const extra = cfg.mode === 'rush'
+      ? `，在途上限 ${cfg.maxPending}，领取 ${cfg.takeConcurrency} 线程，提交并发 ${cfg.submitConcurrency}` : '';
+    schedLog(`已到启动时间 ${cfg.startTime}，${label}已启动（目标 ${cfg.target}，间隔 ${cfg.intervalMs}ms${extra}）`, 'ok');
+    fire('start', `mode=${cfg.mode} target=${cfg.target} intervalMs=${cfg.intervalMs}${extra}`);
   } catch (e) {
     const code = e?.code || e?.message || String(e);
     // 最常见是未登录：记一条明确的跳过日志，等用户处理后修改配置再触发。

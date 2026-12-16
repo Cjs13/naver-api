@@ -289,6 +289,32 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
       }
     });
 
+    await t.test('V11.14 stopping mid-take reports 0 pending / 0 taking, never -1', async () => {
+      await task.taskLogin('tester', 'right');
+      takeDelayMs = 120; // 让领取请求处于飞行中时再停止，触发预约名额清零竞态
+      submitDelayMs = 20;
+      const samples = {minPending: 999, minTaking: 999};
+      const sampler = setInterval(() => {
+        const s = task.rushStatus();
+        samples.minPending = Math.min(samples.minPending, s.pending);
+        samples.minTaking = Math.min(samples.minTaking, s.taking);
+      }, 5);
+      try {
+        await task.rushStart({maxPending: 5, takeConcurrency: 3, submitConcurrency: 5});
+        await new Promise((r) => setTimeout(r, 60));
+        task.rushStop();
+        await waitFor(() => !task.rushStatus().running, 15000);
+        const s = task.rushStatus();
+        assert.equal(s.pending, 0, 'stopped rush reports 0 in-flight tasks');
+        assert.equal(s.taking, 0, 'stopped rush reports 0 taking requests');
+        assert.ok(samples.minPending >= 0, 'pending never goes negative, got ' + samples.minPending);
+        assert.ok(samples.minTaking >= 0, 'taking never goes negative, got ' + samples.minTaking);
+      } finally {
+        clearInterval(sampler);
+        takeDelayMs = 0;
+      }
+    });
+
     await t.test('rush requires login and validates maxPending', async () => {
       task.taskLogout();
       assert.throws(() => task.rushStart({target: 1}), (e) => e.code === 'TASK_NOT_LOGGED_IN');

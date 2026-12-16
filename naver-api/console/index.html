@@ -652,14 +652,16 @@ function paintAuto(s){
 }
 function paintRush(s){
   const box=$('rushProgress');if(!box||!s)return;
+  // V11.14：停止瞬间领取预约清零时，飞行中的 worker 可能短暂出现负值，展示统一钳制为 0。
+  const pending=Math.max(0,Number(s.pending)||0),taking=Math.max(0,Number(s.taking)||0);
   const state=s.running?'<span class="tag ok">狂抢运行中</span>':'<span class="tag">未运行</span>';
   const wait=s.waiting?'<span class="tag warn">已达上限，等待提交释放名额</span>':'';
   const target=s.target>0?s.target:'不限';
   const logs=s.logs.length?s.logs.slice(0,2).map(l=>'<div style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join(''):'<span class="muted">暂无运行日志</span>';
   box.innerHTML='<div class="grid">'
     +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
-    +'<div class="stat"><div class="k">在途任务 / 上限</div><div class="v">'+s.pending+' / '+s.maxPending+'</div></div>'
-    +'<div class="stat"><div class="k">领取线程 / 正在领取</div><div class="v">'+(s.takeConcurrency||1)+' / '+(s.taking||0)+'</div></div>'
+    +'<div class="stat"><div class="k">在途任务 / 上限</div><div class="v">'+pending+' / '+s.maxPending+'</div></div>'
+    +'<div class="stat"><div class="k">领取线程 / 正在领取</div><div class="v">'+(s.takeConcurrency||1)+' / '+taking+'</div></div>'
     +'<div class="stat"><div class="k">并发提交 / 上限</div><div class="v">'+(s.submitting?s.submitting.length:0)+' / '+(s.submitConcurrency||s.maxPending)+'</div></div>'
     +'<div class="stat"><div class="k">提交加速</div><div class="v" style="font-size:13px">'+(s.pageParallel?'多页并发 · 先领先提交':'逐页串行 · 先领先提交')+'</div></div>'
     +'<div class="stat"><div class="k">已领取 / 完成 / 失败</div><div class="v">'+s.taken+' / '+s.completed+' / '+s.failed+'</div></div>'

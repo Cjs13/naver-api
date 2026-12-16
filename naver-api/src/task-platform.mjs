@@ -785,9 +785,14 @@ function rushWaitEvent(ms = 250) {
   });
 }
 
+// V11.14：领取预约名额统一用非负递减，停止时清零后飞行中的 worker 才不会把它减成 -1。
+function rushReleaseReserved() {
+  rushTakeReserved = Math.max(0, rushTakeReserved - 1);
+}
+
 // 在途任务：已预约/已领取、尚未提交完成且未放弃的任务（预约 + 队列 + 正在提交），O(1)。
 function rushPendingCount() {
-  return rushTakeReserved + rushQueue.length + rushActive.size;
+  return Math.max(0, rushTakeReserved + rushQueue.length + rushActive.size);
 }
 
 function rushShouldStopTaking() {
@@ -812,7 +817,7 @@ export function rushStatus() {
     intervalMs: rush.intervalMs,
     maxPending: rush.maxPending,
     takeConcurrency: rush.takeConcurrency,
-    taking: rushTakeReserved,
+    taking: Math.max(0, rushTakeReserved),
     submitConcurrency: rush.submitConcurrency,
     pageParallel: rush.pageParallel,
     completed: rush.completed,
@@ -899,14 +904,14 @@ async function rushTakeWorker() {
     try {
       taken = await taskTake({refreshList: false});
     } catch (e) {
-      rushTakeReserved--;
+      rushReleaseReserved();
       rush.failed++;
       rushLog('抢任务失败：' + (e?.detail || e?.code || e?.message || String(e)), 'err');
       rushNotify();
       await waitRush(300);
       continue;
     }
-    rushTakeReserved--; // 预约转成实际在途（紧接着入队，同一个同步块内完成）
+    rushReleaseReserved(); // 预约转成实际在途（紧接着入队，同一个同步块内完成）
     // 新领取的任务排到队尾：提交侧永远从队头取"最早领取"的任务。
     const task = session.tasks.find((t) => t.id === taken.task.taskId);
     if (!rushStopRequested && task && !rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.push(task);
