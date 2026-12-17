@@ -39,6 +39,8 @@ V11.16 补充（提升提交吞吐）：实测 63 实例同时跑狂抢时，官
 
 V11.17 补充（任务上限语义与提交全程并行）：此前 `rushTakeReserved`（正在飞行的领取请求）与"已领取任务"混在同一个 `pending` 计数里，`takeConcurrency` 个领取线程齐射时会瞬间把 `maxPending` 名额全部占成**尚未返回的预约**，队列为空、提交侧要等第一批领取返回才启动，表现为"领满一批才开始提交"。①**拆分两个池子**：`rushPendingCount()` 只统计"已领取且未完成"（排队 + 正在提交 + 等待回队重试），领取请求由 `rushStatus().taking` 单独表示，两者共享同一个上限池，约束 `pending + taking <= maxPending`；达到上限暂停领取，等并行提交消耗掉名额再继续。②**领取预约闸门** `rushTakeLimit() = max(1, min(takeConcurrency, ceil(maxPending/2)))`：同时在飞的领取请求最多占一半名额，另一半名额始终有已领取任务供提交侧并行，`rushStatus` 新增 `takeLimit`。③**重试任务仍占名额**：`rushRetryPending` 让等待退避回队的任务继续占用在途名额，避免领取侧误判有空位而超领。④实例控制台狂抢面板把「在途任务 / 上限」改为「已领取未完成 / 上限」，「领取线程 / 正在领取」追加预约上限，并注明"达上限暂停领取，领取与提交全程并行"。实测（`maxPending=10, takeConcurrency=10, submitConcurrency=10`，领取 60ms / 提交 150ms mock）：首个提交在只领到 5 个任务时即发起，稳态平均 6.72 个任务并行提交 + 3.16 路领取在飞，真实提交请求并发峰值 20（多页并发），60% 采样时刻领取与提交同时进行。
 
+V11.18 补充（修复导入账号表格报 `NO_RUNNING_INSTANCE`）：重启 exe 后若实例尚未启动，总控台导入 xlsx 账号表格会失败——因为 `/api/batch/parse` 原本通过 `/api/console/proxy` **转发到一台运行中实例**去解析，而 `consoleProxy` 要求 `running && hasToken` 且能读到 `admin-token.txt`，没有实例就返回 `NO_RUNNING_INSTANCE`。解析 xlsx 是纯本地操作，不依赖实例登录态或官方接口。①`windows/gui-server.mjs` 新增 `localBatchParse()`，复用实例端同一个 `naver-api/src/account-xlsx.mjs` 的 `parseAccountsXlsx()`；`/api/console/proxy` 收到 `POST /api/batch/parse` 时直接本地解析并返回与实例端一致的结构（`accounts`/`total`/`sheet`/`hasOwnerColumn`）和错误码（`EMPTY_FILE`/`INVALID_XLSX`/`NO_ACCOUNTS_FOUND`/`PARSE_FAILED`），响应带 `local:true`。②其余代理操作（一键登录、立即执行定时任务、状态日志、`sync-now`、批量查询导出等）仍要求可用的运行中实例。③前端 `proxy()` 把 `NO_RUNNING_INSTANCE` 等错误码映射为中文提示，避免只显示英文码。现在**不启动任何实例也能导入表格、配置定时任务与查看账号映射**；真正执行登录/查询时再启动实例即可。
+
 ---
 
 ## 快速开始

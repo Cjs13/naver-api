@@ -21,7 +21,7 @@ const logoFile = join(here, 'gui', 'logo.b64');
 const stateDir = join(root, '.windows');
 const tokenFile = join(stateDir, 'gui-token.txt');
 const logFile = join(stateDir, 'gui-server.log');
-const VERSION = 'V11.17 内置浏览器版';
+const VERSION = 'V11.18 内置浏览器版';
 
 export const DEFAULT_GUI_PORT = 18090;
 
@@ -369,6 +369,20 @@ async function consoleProxy(rows, {method = 'GET', path: subPath = '', body, ins
   }
 }
 
+// V11.18：xlsx 账号表格解析是纯本地操作，不需要任何实例在运行。
+// 原先统一走 consoleProxy 转发到运行中实例，重启 exe 后实例尚未启动时导入会报 NO_RUNNING_INSTANCE。
+// 复用实例端同一个解析函数，返回结构与错误码保持一致，前端无感。
+async function localBatchParse(file) {
+  if (typeof file !== 'string' || !file || file.length > 6 * 1024 * 1024) return {ok: false, error: 'EMPTY_FILE'};
+  try {
+    const mod = await import(pathToFileURL(join(here, '..', 'naver-api', 'src', 'account-xlsx.mjs')).href);
+    return {ok: true, status: 200, data: {ok: true, ...mod.parseAccountsXlsx(file)}, local: true};
+  } catch (e) {
+    const code = e?.message || 'PARSE_FAILED';
+    return {ok: false, error: ['EMPTY_FILE', 'INVALID_XLSX', 'NO_ACCOUNTS_FOUND'].includes(code) ? code : 'PARSE_FAILED'};
+  }
+}
+
 // 串行化所有写操作，避免 GUI 连点导致状态竞争。
 let queue = Promise.resolve();
 function serialize(fn) {
@@ -583,6 +597,11 @@ export function createGuiServer({
           return json(res, 200, {ok: true, proxied: proxied.ok, instance: proxied.instance || null});
         }
         if (path === '/api/console/proxy') {
+          // V11.18：导入账号表格不需要实例；其余代理操作仍要求有可用的运行中实例。
+          const sub = typeof body?.path === 'string' ? body.path : '';
+          if (sub === '/api/batch/parse' && String(body?.method || 'POST').toUpperCase() === 'POST') {
+            return json(res, 200, {ok: true, result: await localBatchParse(body?.body?.file)});
+          }
           const r = await consoleProxy(rows, body);
           return json(res, 200, {ok: true, result: r});
         }

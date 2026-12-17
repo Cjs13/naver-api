@@ -116,3 +116,31 @@ test('V11.9 rush orchestration endpoint and proxy path guard', {concurrency: fal
     assert.equal(noInstance.result.error, 'NO_RUNNING_INSTANCE');
   });
 });
+
+test('V11.18 xlsx account import parses locally without any running instance', {concurrency: false}, async () => {
+  const {createRequire} = await import('node:module');
+  const XLSX = createRequire(import.meta.url)('../naver-api/node_modules/xlsx');
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+    ['账号', '密码', '使用人员'], ['u1', 'p1', '张三'], ['u2', 'p2', ''],
+  ]), '账号');
+  const b64 = XLSX.write(wb, {type: 'base64', bookType: 'xlsx'});
+  await withServer(async ({call}) => {
+    const r = await call('/api/console/proxy', {method: 'POST', path: '/api/batch/parse', body: {file: b64}});
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.result.ok, true, JSON.stringify(r.result));
+    assert.equal(r.result.local, true, 'parsed locally in the console service, no instance proxy');
+    assert.equal(r.result.data.total, 2);
+    assert.deepEqual(r.result.data.accounts.map((a) => a.user), ['u1', 'u2']);
+    assert.equal(r.result.data.accounts[0].owner, '张三');
+    assert.equal(r.result.data.sheet, '账号');
+    const empty = await call('/api/console/proxy', {method: 'POST', path: '/api/batch/parse', body: {file: ''}});
+    assert.equal(empty.result.ok, false);
+    assert.equal(empty.result.error, 'EMPTY_FILE');
+    const bad = await call('/api/console/proxy', {method: 'POST', path: '/api/batch/parse', body: {file: 'bm90LXhsc3g='}});
+    assert.ok(['INVALID_XLSX','NO_ACCOUNTS_FOUND'].includes(bad.result.error), 'invalid xlsx reports a parse error code');
+    // 其它代理操作仍然要求有可用的运行中实例
+    const noInstance = await call('/api/console/proxy', {method: 'GET', path: '/api/scheduler'});
+    assert.equal(noInstance.result.error, 'NO_RUNNING_INSTANCE');
+  });
+});

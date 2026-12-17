@@ -588,13 +588,15 @@ async function gFileB64(f){return await new Promise((resolve,reject)=>{const r=n
 let panelName='',panelCfg=null;
 const P={accounts:[],msPage:1,msPageSize:10,results:null,schedules:[],draft:null};
 async function getCfg(){return await api('/api/console/config')}
+// V11.18：代理错误码给出可读提示，避免用户只看到一串英文码。
+const PROXY_ERR_HINT={NO_RUNNING_INSTANCE:'没有可用的运行中实例（请先在总控台启动实例，并确认管理员 Token 可读）',INVALID_PATH:'非法的接口路径',PARSE_FAILED:'表格解析失败'};
 async function proxy(method,path,body){
   const d=await api('/api/console/proxy',{method,path,body});
   const r=d.result||{};
   if(!r.ok){
     const de=r.data&&r.data.error;
     const msg=(de&&(de.message||de.code))||(typeof de==='string'?de:'')||r.error||'实例代理请求失败';
-    throw new Error(msg);
+    throw new Error(PROXY_ERR_HINT[msg]||msg);
   }
   return r.data||{};
 }
