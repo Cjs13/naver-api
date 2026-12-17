@@ -32,7 +32,7 @@ var runtimeFS embed.FS
 const (
 	appName    = "NaverAPI"
 	runtimeDir = ".NaverAPIRuntime"
-	versionTag = "NaverAPI-Embedded-V11.16"
+	versionTag = "NaverAPI-Embedded-V11.17"
 	guiPort    = 18090
 	configName = "naverapi-install.json"
 )

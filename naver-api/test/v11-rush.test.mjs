@@ -51,7 +51,10 @@ mock.post('/api/ve/dd56a31a7b86', async (req) => {
   maxConcurrentSubmits = Math.max(maxConcurrentSubmits, activeSubmits);
   const page = req.body?.res?.page;
   const taskId = req.body?.res?.taskId;
-  const rec = {taskId, page, start: Date.now(), end: 0};
+  // V11.17：记录首个提交请求发起时已领取的任务数，用于验证"不用等领满上限才开始提交"。
+  const statusAt = task.rushStatus();
+  const rec = {taskId, page, start: Date.now(), end: 0, takenAt: takeCount,
+    pendingAt: statusAt.pending, takingAt: statusAt.taking};
   submitLog.push(rec);
   try {
     await new Promise((r) => setTimeout(r, submitDelayMs + (slowPageMs && page === 1 ? slowPageMs : 0)));
@@ -359,6 +362,47 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
         task.rushStop();
         await waitFor(() => !task.rushStatus().running);
         slowPageMs = 0;
+        submitDelayMs = 80;
+      }
+    });
+
+    await t.test('V11.17 taking stays a reservation; submissions start with the first taken task and overlap taking throughout', async () => {
+      await task.taskLogin('tester', 'right');
+      takeCount = 0;
+      submitLog.length = 0;
+      takeDelayMs = 60;    // 领取请求慢，模拟官方领取通道
+      submitDelayMs = 150; // 提交更慢，模拟官方提交拥塞
+      activeTakes = 0; maxConcurrentTakes = 0;
+      activeSubmits = 0; maxConcurrentSubmits = 0;
+      const samples = {maxTaking: 0, maxTotal: 0, maxSubmitting: 0, submitWhileTaking: false};
+      const sampler = setInterval(() => {
+        const s = task.rushStatus();
+        samples.maxTaking = Math.max(samples.maxTaking, s.taking);
+        samples.maxTotal = Math.max(samples.maxTotal, s.pending + s.taking);
+        samples.maxSubmitting = Math.max(samples.maxSubmitting, s.submitting.length);
+        if (s.submitting.length && s.taking > 0) samples.submitWhileTaking = true;
+      }, 5);
+      try {
+        const s0 = await task.rushStart({maxPending: 10, takeConcurrency: 10, submitConcurrency: 10});
+        assert.equal(s0.takeLimit, 5, 'taking reservations are capped at half of maxPending');
+        await waitFor(() => task.rushStatus().completed >= 4, 15000);
+        const s = task.rushStatus();
+        assert.ok(samples.maxTaking <= 5, 'taking requests never occupy more than half the cap, got ' + samples.maxTaking);
+        assert.ok(samples.maxTotal <= 10, 'pending + taking never exceeds cap, got ' + samples.maxTotal);
+        assert.ok(s.pending + s.taking <= 10, 'current status respects the shared cap');
+        assert.ok(submitLog.length && submitLog[0].takenAt < 10,
+          'first submission starts before taking fills the cap, takenAt=' + (submitLog[0]?.takenAt));
+        assert.ok(submitLog[0].takenAt <= 5, 'first submission starts while taking reservations are still in flight');
+        assert.ok(samples.submitWhileTaking, 'submission runs while taking requests are in flight');
+        assert.ok(samples.maxSubmitting > 1, 'submissions are parallel throughout, max=' + samples.maxSubmitting);
+        assert.ok(maxConcurrentSubmits > 1, 'real submit requests overlap');
+        assert.ok(maxConcurrentTakes > 1, 'taking also stays parallel, max=' + maxConcurrentTakes);
+        assert.ok(maxConcurrentTakes <= 5, 'taking reservations respect the gate');
+      } finally {
+        task.rushStop();
+        await waitFor(() => !task.rushStatus().running);
+        clearInterval(sampler);
+        takeDelayMs = 0;
         submitDelayMs = 80;
       }
     });

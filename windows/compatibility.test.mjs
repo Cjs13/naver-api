@@ -110,7 +110,7 @@ test('V11.8 rush mode: FIFO submission, event-driven pool, multi-page parallel a
   assert(tp.includes('const settled = out.pageList.map((page) => taskSubmitPage(page, undefined, task).then('),
     'pages of one task are submitted concurrently for speed');
   assert(!tp.includes('await Promise.allSettled(out.pageList.map'), 'no longer waits for the slowest/timeout page');
-  assert(tp.includes('pending >= rush.maxPending') && tp.includes('暂停抢任务'), 'wait for submissions to free a slot');
+  assert(tp.includes('total >= rush.maxPending') && tp.includes('暂停抢任务'), 'wait for submissions to free a slot');
   assert(tp.includes('taskSubmitPage(page, undefined, task)'), 'submission is parameterized so it can run concurrently');
   assert(!tp.includes('session.task = previous'), 'no global session.task rewriting during parallel submission');
 });
@@ -283,7 +283,7 @@ test('V11.14 rush dialog and scheduler hide target/interval, mode-dependent rush
   assert(sv.includes('maxPending: {type: \'integer\', minimum: 1, maximum: 20}'), 'scheduler PUT schema accepts rush params');
   // 四、停止后在途任务 / 正在领取不为负
   const tp = read('naver-api/src/task-platform.mjs');
-  assert(tp.includes('rushReleaseReserved') && tp.includes('Math.max(0, rushTakeReserved + rushQueue.length + rushActive.size)')
+  assert(tp.includes('rushReleaseReserved') && tp.includes('Math.max(0, rushQueue.length + rushActive.size + rushRetryPending)')
     && tp.includes('taking: Math.max(0, rushTakeReserved)'), 'backend clamps reserved/in-flight counters');
   const c = read('naver-api/console/index.html');
   assert(c.includes('const pending=Math.max(0,Number(s.pending)||0),taking=Math.max(0,Number(s.taking)||0);'), 'instance console clamps displayed counters');
@@ -317,4 +317,38 @@ test('V11.16 submit throughput: bounded retries, fast page completion, taking ba
   assert(tp.includes('queued: rushQueue.length') && tp.includes('retrying: rushRetry.size'), 'status exposes queue and retry counts');
   const c = read('naver-api/console/index.html');
   assert(c.includes('排队待提交') && c.includes('重试中') && c.includes('sm.retried'), 'console shows queue, retries and discards');
+});
+
+test('V11.17 split taken/in-flight pool from taking reservations so submitting runs in parallel throughout', () => {
+  const tp = read('naver-api/src/task-platform.mjs');
+  assert(tp.includes('Math.max(0, rushQueue.length + rushActive.size + rushRetryPending)'),
+    'pending counts only taken tasks, not in-flight take requests');
+  assert(!tp.includes('rushTakeReserved + rushQueue.length + rushActive.size'), 'taking reservations no longer occupy the taken-task count');
+  assert(tp.includes('function rushTakeLimit()') && tp.includes('Math.ceil(rush.maxPending / 2)'),
+    'taking reservations are capped at half of the in-flight limit');
+  assert(tp.includes('const total = pending + reserved') && tp.includes('reserved >= rushTakeLimit()'),
+    'taking workers respect both the shared cap and the reservation gate');
+  assert(tp.includes('rushRetryPending++') && tp.includes('rushRetryPending = Math.max(0, rushRetryPending - 1)'),
+    'pending retries keep occupying a slot while waiting to requeue');
+  assert(tp.includes('takeLimit: rushTakeLimit()'), 'status exposes the taking reservation cap');
+  const c = read('naver-api/console/index.html');
+  assert(c.includes('已领取未完成 / 上限') && c.includes('预约上限') && c.includes('领取与提交全程并行'),
+    'console explains the split cap and the parallel pipeline');
+});
+
+test('V11.17 split taken/in-flight pool from taking reservations so submitting runs in parallel throughout', () => {
+  const tp = read('naver-api/src/task-platform.mjs');
+  assert(tp.includes('Math.max(0, rushQueue.length + rushActive.size + rushRetryPending)'),
+    'pending counts only taken tasks, not in-flight take requests');
+  assert(!tp.includes('rushTakeReserved + rushQueue.length + rushActive.size'), 'taking reservations no longer occupy the taken-task count');
+  assert(tp.includes('function rushTakeLimit()') && tp.includes('Math.ceil(rush.maxPending / 2)'),
+    'taking reservations are capped at half of the in-flight limit');
+  assert(tp.includes('const total = pending + reserved') && tp.includes('reserved >= rushTakeLimit()'),
+    'taking workers respect both the shared cap and the reservation gate');
+  assert(tp.includes('rushRetryPending++') && tp.includes('rushRetryPending = Math.max(0, rushRetryPending - 1)'),
+    'pending retries keep occupying a slot while waiting to requeue');
+  assert(tp.includes('takeLimit: rushTakeLimit()'), 'status exposes the taking reservation cap');
+  const c = read('naver-api/console/index.html');
+  assert(c.includes('已领取未完成 / 上限') && c.includes('预约上限') && c.includes('领取与提交全程并行'),
+    'console explains the split cap and the parallel pipeline');
 });

@@ -786,6 +786,9 @@ async function autoLoop() {
 // 等并发提交把任务做掉、名额释放后继续抢。
 // V11.8：领取侧改为可配置线程数的 worker 池（takeConcurrency），并用 rushTakeReserved
 // 预约在途名额，保证多线程同时抢任务也不会突破 maxPending 上限。
+// V11.17：区分「已领取未完成」（pending）与「正在领取预约」（taking），两者共享 maxPending；
+// 领取预约上限为 ceil(maxPending/2)，另一半名额始终留给已领取任务并行提交，
+// 因此第一个任务领到即开始提交，全程领取与提交并行，不会等领满上限才启动。
 // 状态只在进程内存，服务重启即清空。
 const RUSH_DEFAULT_MAX_PENDING = 10;
 const RUSH_DEFAULT_TAKE_CONCURRENCY = 1;
@@ -818,10 +821,11 @@ let rushTakeDone = false;
 let rushDiscarded = new Set(); // 重试次数用尽、本轮放弃的任务 ID
 let rushRetry = new Map();     // taskId -> 已重试次数
 let rushRetryTimers = new Set(); // 待回队的重试定时器，停止时统一取消
+let rushRetryPending = 0;      // 已领取、正等待退避回队的重试任务数（仍占在途名额）
 let rushTakeFailStreak = 0;    // 连续领取失败次数，用于自适应退避
 let rushQueue = [];             // FIFO：按领取先后排队的待提交任务对象
 let rushActive = new Map();     // taskId -> Promise，正在提交的任务
-let rushTakeReserved = 0;       // 已发出抢任务请求、尚未入队的名额预约（领取线程并发占位）
+let rushTakeReserved = 0;       // 正在飞行的领取请求数（尚未返回，预约名额，不算"已领取"）
 let rushWaiters = new Set();    // 事件唤醒：新任务入队 / 提交完成 / 停止时立即唤醒所有等待中的循环
 
 function rushLog(msg, type = '') {
@@ -852,9 +856,17 @@ function rushReleaseReserved() {
   rushTakeReserved = Math.max(0, rushTakeReserved - 1);
 }
 
-// 在途任务：已预约/已领取、尚未提交完成且未放弃的任务（预约 + 队列 + 正在提交），O(1)。
+// V11.17：在途任务只统计"已经领取到、尚未提交完成"的任务（排队 + 正在提交 + 等待回队重试）。
+// 尚未返回的领取请求由 taking 单独表示，不算已领取；两者共享 maxPending 名额池：
+// pending + taking <= maxPending，达到上限即暂停领取，等待并行提交消耗掉再继续。
 function rushPendingCount() {
-  return Math.max(0, rushTakeReserved + rushQueue.length + rushActive.size);
+  return Math.max(0, rushQueue.length + rushActive.size + rushRetryPending);
+}
+
+// V11.17 领取闸门：同时在飞的领取请求最多占一半名额，另一半名额始终留给已领取任务并行提交。
+// 否则 takeConcurrency 个线程齐射会把上限全部变成"预约"，队列空、提交侧要等领满一批才启动。
+function rushTakeLimit() {
+  return Math.max(1, Math.min(rush.takeConcurrency, Math.ceil(rush.maxPending / 2)));
 }
 
 function rushShouldStopTaking() {
@@ -881,9 +893,12 @@ function rushFailTask(task, reason) {
     rushRetry.set(task.id, n);
     submitMetrics.retried++;
     rushLog(`任务 ${task.id} ${reason}，${n}/${RUSH_MAX_SUBMIT_RETRIES} 次重试排队（优先提交）`, 'warn');
+    // 等待回队期间任务仍是"已领取未完成"，继续占在途名额，避免领取侧误判有空位而超领。
+    rushRetryPending++;
     const timer = setTimeout(() => {
       rushRetryTimers.delete(timer);
-      if (!rush.running || rushStopRequested || completedTaskIds.has(task.id)) return;
+      rushRetryPending = Math.max(0, rushRetryPending - 1);
+      if (!rush.running || rushStopRequested || completedTaskIds.has(task.id)) { rushNotify(); return; }
       if (!rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.unshift(task);
       rushDispatch();
       rushNotify();
@@ -903,6 +918,7 @@ export function rushStatus() {
     intervalMs: rush.intervalMs,
     maxPending: rush.maxPending,
     takeConcurrency: rush.takeConcurrency,
+    takeLimit: rushTakeLimit(),
     taking: Math.max(0, rushTakeReserved),
     submitConcurrency: rush.submitConcurrency,
     pageParallel: rush.pageParallel,
@@ -950,6 +966,7 @@ export function rushStart({target = 0, intervalMs = 0, maxPending = RUSH_DEFAULT
   rushRetry = new Map();
   for (const timer of rushRetryTimers) clearTimeout(timer);
   rushRetryTimers.clear();
+  rushRetryPending = 0;
   rushTakeFailStreak = 0;
   rushActive = new Map();
   rushTakeReserved = 0;
@@ -957,7 +974,8 @@ export function rushStart({target = 0, intervalMs = 0, maxPending = RUSH_DEFAULT
   rushQueue = session.tasks.slice().reverse().filter((t) => !completedTaskIds.has(t.id));
   rush.pending = rushPendingCount();
   rushLog(`狂抢任务已启动：先领取的任务优先提交，领取 ${takeThreads} 线程，提交并发 ${concurrency} 个` + (rush.pageParallel ? '，多页并发加速' : '')
-    + `，在途上限 ${maxPending} 个` + (target > 0 ? `，目标完成 ${target} 个` : '，持续运行直到手动停止'));
+    + `，在途上限 ${maxPending} 个（已领取未完成 + 正在领取），领取预约上限 ${rushTakeLimit()} 路，其余名额留给并行提交`
+    + (target > 0 ? `，目标完成 ${target} 个` : '，持续运行直到手动停止'));
   void rushLoop();
   return rushStatus();
 }
@@ -974,6 +992,7 @@ export function rushStop({roundRobinRetry} = {}) {
   // V11.16：取消待回队的重试定时器，避免停止后又有任务插回提交队列。
   for (const timer of rushRetryTimers) clearTimeout(timer);
   rushRetryTimers.clear();
+  rushRetryPending = 0; // 待回队任务交由 drain 收尾，不再占狂抢在途名额
   rushQueue = [];
   rushTakeReserved = 0;
   rushLog('收到停止指令：不再领取新任务，剩余任务按领取时间早优先收尾提交', 'warn');
@@ -983,20 +1002,27 @@ export function rushStop({roundRobinRetry} = {}) {
   return rushStatus();
 }
 
-// 领取侧 worker：每个线程独立抢任务，共享在途上限。发出请求前先预约名额，
-// 返回后预约转为实际入队任务，因此 N 个线程同时抢也不会突破 maxPending。
+// 领取侧 worker：每个线程独立抢任务，共享在途上限与领取预约闸门。发出请求前先预约名额，
+// 返回后预约转为实际入队任务，因此 N 个线程同时抢也不会突破 maxPending，
+// 也不会把上限全部占成"尚未返回的领取请求"而饿死提交侧。
 async function rushTakeWorker() {
   while (!rushShouldStopTaking()) {
     const pending = rushPendingCount();
+    const reserved = rushTakeReserved;
+    const total = pending + reserved; // 已领取未完成 + 正在领取预约，共享同一个上限池
     rush.pending = pending;
-    if (pending >= rush.maxPending) {
-      if (!rush.waiting) rushLog(`在途任务已达 ${pending}/${rush.maxPending} 个，暂停抢任务，等待提交完成后继续`, 'warn');
-      rush.waiting = true;
+    // V11.17：除了上限，还限制同时在飞的领取预约数，保证名额池始终有一半是已领取任务，
+    // 提交侧从第一个任务领到就开始并行，不用等领取把上限占满才启动。
+    if (total >= rush.maxPending || reserved >= rushTakeLimit()) {
+      if (!rush.waiting && total >= rush.maxPending) {
+        rushLog(`已领取 ${pending} 个 + 正在领取 ${reserved} 个已达在途上限 ${rush.maxPending}，暂停抢任务，等待并行提交消耗后继续`, 'warn');
+      }
+      rush.waiting = total >= rush.maxPending;
       await rushWaitEvent(120);
       continue;
     }
     rush.waiting = false;
-    rushTakeReserved++; // 占位：本线程即将发出的领取请求也占一个在途名额
+    rushTakeReserved++; // 预约：本线程即将发出的领取请求占一个名额（尚未算"已领取"）
     let taken;
     try {
       taken = await taskTake({refreshList: false});
@@ -1012,13 +1038,13 @@ async function rushTakeWorker() {
       continue;
     }
     rushTakeFailStreak = 0;
-    rushReleaseReserved(); // 预约转成实际在途（紧接着入队，同一个同步块内完成）
+    rushReleaseReserved(); // 预约转成实际入队任务（紧接着入队，同一个同步块内完成）
     // 新领取的任务排到队尾：提交侧永远从队头取"最早领取"的任务。
     const task = session.tasks.find((t) => t.id === taken.task.taskId);
     if (!rushStopRequested && task && !rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.push(task);
     rush.taken++;
     rush.pending = rushPendingCount();
-    rushLog(`抢到任务 ${taken.task.taskId}（累计领取 ${rush.taken}，在途 ${rush.pending}/${rush.maxPending}，排队第 ${rushQueue.length} 位提交）`);
+    rushLog(`抢到任务 ${taken.task.taskId}（累计领取 ${rush.taken}，已领取未完成 ${rush.pending}/${rush.maxPending}，正在领取 ${rushTakeReserved}，排队第 ${rushQueue.length} 位提交）`);
     rushDispatch();
     rushNotify();
     if (rush.intervalMs > 0 && !rushShouldStopTaking()) await waitRush(rush.intervalMs);
