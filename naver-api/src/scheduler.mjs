@@ -33,9 +33,10 @@ function callStart(cfg) {
   const params = {target: cfg.target, intervalMs: cfg.intervalMs};
   if (mode === 'rush') {
     // V11.14：定时任务选择「狂抢任务」时可配置在途上限 / 领取线程 / 提交并发。
+    // V11.20：多页并发加速由定时任务勾选决定，默认关闭（不再强制开启）。
     rushStart({...params,
       maxPending: cfg.maxPending, takeConcurrency: cfg.takeConcurrency,
-      submitConcurrency: cfg.submitConcurrency, pageParallel: true});
+      submitConcurrency: cfg.submitConcurrency, pageParallel: cfg.pageParallel === true});
   } else autoStart(params);
 }
 function callStop(mode = 'auto') {
@@ -63,7 +64,7 @@ function defaultDateAt(hhmm) {
 }
 export function defaultSchedulerConfig() {
   return {enabled: false, startTime: defaultDateAt('09:00'), stopTime: defaultDateAt('18:00'), target: 0, intervalMs: 0, mode: 'auto',
-    maxPending: 10, takeConcurrency: 1, submitConcurrency: 10};
+    maxPending: 10, takeConcurrency: 1, submitConcurrency: 10, pageParallel: false};
 }
 
 // 旧版配置是 HH:mm（每天重复）；升级后迁移为「今天/明天」的该时刻，避免突然失效。
@@ -97,6 +98,8 @@ export function getSchedulerConfig() {
     maxPending: rushInt(s.maxPending, base.maxPending),
     takeConcurrency: rushInt(s.takeConcurrency, base.takeConcurrency),
     submitConcurrency: rushInt(s.submitConcurrency, base.submitConcurrency),
+    // V11.20：旧配置缺省/非法一律视为关闭，保证定时任务默认不启用多页并发加速。
+    pageParallel: s.pageParallel === true,
   };
 }
 
@@ -108,7 +111,7 @@ function rushInt(v, def) {
 // 配置签名：时间或参数变化即视为新任务，允许重新触发。
 function configSig(cfg) {
   return `${cfg.startTime}|${cfg.stopTime}|${cfg.target}|${cfg.intervalMs}|${cfg.mode}`
-    + `|${cfg.maxPending}|${cfg.takeConcurrency}|${cfg.submitConcurrency}`;
+    + `|${cfg.maxPending}|${cfg.takeConcurrency}|${cfg.submitConcurrency}|${cfg.pageParallel}`;
 }
 
 function validateDateTime(v) {
@@ -132,10 +135,12 @@ export function setSchedulerConfig(patch = {}) {
     maxPending: patch.maxPending !== undefined ? patch.maxPending : cur.maxPending,
     takeConcurrency: patch.takeConcurrency !== undefined ? patch.takeConcurrency : cur.takeConcurrency,
     submitConcurrency: patch.submitConcurrency !== undefined ? patch.submitConcurrency : cur.submitConcurrency,
+    pageParallel: patch.pageParallel !== undefined ? patch.pageParallel : cur.pageParallel,
   };
   for (const key of ['maxPending', 'takeConcurrency', 'submitConcurrency']) {
     if (!Number.isInteger(next[key]) || next[key] < 1 || next[key] > 20) throw new Error('SCHED_INVALID_RUSH_PARAM');
   }
+  if (typeof next.pageParallel !== 'boolean') throw new Error('SCHED_INVALID_PAGE_PARALLEL');
   if (!validateDateTime(next.startTime) || !validateDateTime(next.stopTime)) throw new Error('SCHED_INVALID_TIME');
   if (next.startTime === next.stopTime) throw new Error('SCHED_SAME_TIME');
   if (next.stopTime < next.startTime) throw new Error('SCHED_INVALID_RANGE');
@@ -160,7 +165,7 @@ function doStart(cfg) {
     if (isRunning(cfg.mode)) { schedLog(`到启动时间，但${label}已在运行，跳过`, 'warn'); fire('skip', `${label}已在运行`); return; }
     callStart(cfg);
     const extra = cfg.mode === 'rush'
-      ? `，在途上限 ${cfg.maxPending}，领取 ${cfg.takeConcurrency} 线程，提交并发 ${cfg.submitConcurrency}` : '';
+      ? `，在途上限 ${cfg.maxPending}，领取 ${cfg.takeConcurrency} 线程，提交并发 ${cfg.submitConcurrency}，多页并发加速${cfg.pageParallel ? '开启' : '关闭'}` : '';
     schedLog(`已到启动时间 ${cfg.startTime}，${label}已启动（目标 ${cfg.target}，间隔 ${cfg.intervalMs}ms${extra}）`, 'ok');
     fire('start', `mode=${cfg.mode} target=${cfg.target} intervalMs=${cfg.intervalMs}${extra}`);
   } catch (e) {

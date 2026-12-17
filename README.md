@@ -43,6 +43,8 @@ V11.18 补充（修复导入账号表格报 `NO_RUNNING_INSTANCE`）：重启 ex
 
 V11.19 补充（领取全速流水线）：狂抢按"抢单—提交"两条独立流水线运行，领取侧不再做人为节流。①去掉 V11.17 的「预约最多占一半名额」闸门：`takeConcurrency` 个领取线程只要名额池未满（`pending + taking < maxPending`）就同时全速循环请求，`takeLimit` 改为"可同时在飞 = min(领取线程, 在途上限)"。②去掉领取失败的指数退避（原 300/600/1200/2400/3000ms）：空任务 / `TASK_INVALID` / 异常立即重发下一次领取请求，仅当一轮请求快到没有自然节流（<40ms）时补足最小间隔，防止纯 CPU 空转。③抢到任务同步入队并立即 `rushDispatch()` 派发提交，提交池（`submitConcurrency`）与领取循环同时运行；在途名额一释放立即唤醒等待中的领取线程补位。④新增观测字段 `takeCalls`/`takeFails`（累计领取请求数与失败数），实例控制台狂抢面板显示「领取请求累计 N 次（失败 M 次）· 失败立即重试」与流水线说明。实测（mock 领取 60ms 带抖动 / 提交 150ms，10/10/10）：2.5 秒发出 93 次领取请求、完成 83 个任务，10 个领取线程可同时在飞，163 次采样中 111 次领取与提交同时进行。
 
+V11.20 补充（定时任务「多页并发加速」可勾选，默认关闭）：总控台「定时任务」选择「狂抢任务」后，参数区新增「多页并发加速（同一任务多个页面一次并发提交，默认关闭）」勾选。此前定时任务到点启动狂抢时后端硬编码 `pageParallel: true`，用户在定时任务里无法关闭；现在该值由勾选决定，并贯穿整条链路：前端 `scPageParallel` → `/api/console/scheduler` 的 `cleanScheduler()`（默认 false、只接受布尔值）→ 共享配置 `scheduler.pageParallel` → 实例端 `getSchedulerConfig()` / `setSchedulerConfig()`（旧配置缺省视为 false）→ 到点 `rushStart({pageParallel: cfg.pageParallel === true})`。同时把该字段加入配置签名（改动勾选视为新配置，可重新触发），调度日志与总控台状态栏显示「多页并发加速：开启/关闭」，`PUT /api/scheduler` 与 `configSig` 同步支持。总控台「⚡ 开启狂抢任务」弹窗的同类勾选仍默认开启，两者互不影响。`npm test` 137/137。
+
 ---
 ## 快速开始
 

@@ -354,3 +354,24 @@ test('V11.17 split taken/in-flight pool from taking reservations so submitting r
   assert(c.includes('已领取未完成 / 上限') && c.includes('可同时在飞') && c.includes('两边同时运行'),
     'console explains the split cap and the parallel pipeline');
 });
+
+test('V11.20 timed-rush multi-page acceleration is an opt-in checkbox, off by default', () => {
+  const html = read('windows/gui/index.html');
+  assert(html.includes('id="scPageParallel"') && html.includes("s.pageParallel===true?'checked':''"),
+    'checkbox lives in the rush-only field group and is unchecked by default');
+  assert(html.includes('多页并发加速（同一任务多个页面一次并发提交，默认关闭）'), 'checkbox is labelled clearly');
+  assert(html.includes("pageParallel:$('scPageParallel').checked"), 'saving the scheduler carries the checkbox');
+  assert(html.includes("cfg.pageParallel?'开启':'关闭'"), 'scheduler status shows the acceleration state');
+  const gs = read('windows/gui-server.mjs');
+  assert(gs.includes('pageParallel: false') && gs.includes('pageParallel: raw.pageParallel === true'),
+    'GUI server defaults acceleration off and only accepts a real boolean');
+  const sched = read('naver-api/src/scheduler.mjs');
+  assert(sched.includes('pageParallel: false') && sched.includes('pageParallel: s.pageParallel === true'),
+    'scheduler defaults off and migrates legacy configs to off');
+  assert(!sched.includes('pageParallel: true') && sched.includes('pageParallel: cfg.pageParallel === true'),
+    'timed rush start no longer forces acceleration on');
+  assert(sched.includes('|${cfg.pageParallel}') && sched.includes('SCHED_INVALID_PAGE_PARALLEL'),
+    'checkbox is part of the config signature and validated');
+  const sv = read('naver-api/src/server.mjs');
+  assert(sv.includes('pageParallel: {type: \'boolean\'}'), 'scheduler PUT schema accepts the boolean');
+});

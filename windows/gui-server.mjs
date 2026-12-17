@@ -21,7 +21,7 @@ const logoFile = join(here, 'gui', 'logo.b64');
 const stateDir = join(root, '.windows');
 const tokenFile = join(stateDir, 'gui-token.txt');
 const logFile = join(stateDir, 'gui-server.log');
-const VERSION = 'V11.19 内置浏览器版';
+const VERSION = 'V11.20 内置浏览器版';
 
 export const DEFAULT_GUI_PORT = 18090;
 
@@ -293,7 +293,7 @@ function cleanSettings(raw = {}) {
 }
 function cleanScheduler(raw = {}) {
   const def = {enabled: false, startTime: tomorrowAt('09:00'), stopTime: tomorrowAt('18:00'), target: 0, intervalMs: 0, mode: 'auto',
-    maxPending: 10, takeConcurrency: 1, submitConcurrency: 10};
+    maxPending: 10, takeConcurrency: 1, submitConcurrency: 10, pageParallel: false};
   const startTime = DATETIME_RE.test(raw.startTime) ? raw.startTime : def.startTime;
   const stopTime = DATETIME_RE.test(raw.stopTime) ? raw.stopTime : def.stopTime;
   if (startTime === stopTime || stopTime < startTime) throw new Error('SCHED_INVALID_RANGE');
@@ -306,6 +306,8 @@ function cleanScheduler(raw = {}) {
     maxPending: clampInt(raw.maxPending, 1, 20, 10),
     takeConcurrency: clampInt(raw.takeConcurrency, 1, 20, 1),
     submitConcurrency: clampInt(raw.submitConcurrency, 1, 20, 10),
+    // V11.20：定时任务「多页并发加速」勾选，默认关闭，只接受布尔值。
+    pageParallel: raw.pageParallel === true,
   };
 }
 const RANGE_MODES = new Set(['today', 'yesterday', 'month', 'last7', 'custom']);

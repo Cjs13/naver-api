@@ -226,3 +226,30 @@ test('V11.14 scheduler rush params are validated, persisted and drive the rush e
   assert.equal(starts[1].maxPending, 13);
   sched.__resetSchedulerTestHooks();
 });
+
+test('V11.20 timed rush start respects the multi-page acceleration checkbox (default off)', () => {
+  sched.__resetSchedulerState();
+  assert.equal(sched.defaultSchedulerConfig().pageParallel, false, 'default config leaves acceleration off');
+  assert.equal(sched.getSchedulerConfig().pageParallel, false, 'legacy config without the field reads as off');
+  assert.throws(() => sched.setSchedulerConfig({pageParallel: 'true'}), /SCHED_INVALID_PAGE_PARALLEL/);
+  const cfg = sched.setSchedulerConfig({enabled: true, startTime: '2026-12-23T09:00', stopTime: '2026-12-23T18:00',
+    mode: 'rush', pageParallel: true});
+  assert.equal(cfg.pageParallel, true);
+  assert.equal(sched.getSchedulerConfig().pageParallel, true, 'checkbox value persists');
+  const starts = [];
+  let now = at('2026-12-23T08:59');
+  sched.__setSchedulerTestHooks({now: () => now, isRunning: () => false, onStart: (c) => starts.push(c), onStop: () => {}});
+  sched.__tick();
+  now = at('2026-12-23T09:00');
+  sched.__tick(); sched.__tick();
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].pageParallel, true, 'timed start carries the enabled checkbox');
+  assert.ok(sched.schedulerStatus().logs.some((l) => l.msg.includes('多页并发加速开启')), 'startup log records acceleration state');
+  // 关掉勾选也算新配置，可再次触发，且这次按关闭状态启动。
+  sched.setSchedulerConfig({pageParallel: false});
+  sched.__tick();
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].pageParallel, false);
+  assert.ok(sched.schedulerStatus().logs.some((l) => l.msg.includes('多页并发加速关闭')), 'startup log records disabled state');
+  sched.__resetSchedulerTestHooks();
+});

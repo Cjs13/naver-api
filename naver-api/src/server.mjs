@@ -416,6 +416,8 @@ app.put('/api/scheduler', {
         maxPending: {type: 'integer', minimum: 1, maximum: 20},
         takeConcurrency: {type: 'integer', minimum: 1, maximum: 20},
         submitConcurrency: {type: 'integer', minimum: 1, maximum: 20},
+        // V11.20：定时任务「狂抢任务」下的多页并发加速勾选（默认关闭）。
+        pageParallel: {type: 'boolean'},
       },
     },
   },

@@ -355,3 +355,20 @@ test('V11.14 console config works on a fresh install with no instances dir', {co
     assert.ok(dataRoot, 'isolated data root used');
   });
 });
+
+test('V11.20 console scheduler persists the multi-page acceleration checkbox, off by default', {concurrency: false}, async () => {
+  await withServer(async ({call}) => {
+    const fresh = await call('/api/console/config');
+    assert.equal(fresh.scheduler.pageParallel, false, 'fresh install does not enable acceleration');
+    const base = {enabled: true, startTime: '2026-12-24T09:00', stopTime: '2026-12-24T18:00',
+      mode: 'rush', target: 0, intervalMs: 0, maxPending: 10, takeConcurrency: 1, submitConcurrency: 10};
+    const on = await call('/api/console/scheduler', {scheduler: {...base, pageParallel: true}});
+    assert.equal(on.ok, true, JSON.stringify(on));
+    assert.equal(on.config.scheduler.pageParallel, true, 'checked box is written to shared config');
+    assert.equal((await call('/api/console/config')).scheduler.pageParallel, true, 'checked box reads back');
+    const off = await call('/api/console/scheduler', {scheduler: {...base}});
+    assert.equal(off.config.scheduler.pageParallel, false, 'omitted checkbox stays off');
+    const bad = await call('/api/console/scheduler', {scheduler: {...base, pageParallel: 'true'}});
+    assert.equal(bad.config.scheduler.pageParallel, false, 'non-boolean falls back to off');
+  });
+});

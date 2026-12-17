@@ -708,8 +708,9 @@ async function renderSchedulerPanel(c){
       gNum('scMaxPending','在途上限（1~20）',s.maxPending??10,1,20)+
       gNum('scTake','领取线程（1~20）',s.takeConcurrency??1,1,20)+
       gNum('scSubmit','提交并发（1~20）',s.submitConcurrency??10,1,20)+
+      '<label class="chkline"><input type="checkbox" id="scPageParallel" '+(s.pageParallel===true?'checked':'')+'> 多页并发加速（同一任务多个页面一次并发提交，默认关闭）</label>'+
     '</div>'+
-    '<div class="note">到达「启动时间」自动开启所选引擎（选择「狂抢任务」时按上面的在途上限 / 领取线程 / 提交并发启动）；到达「停止时间」发出停止指令，<b>到停止时间就不能继续领取任务，先将已领取的任务提交完后再停止</b>。每组配置只触发一次，修改时间或参数重新保存即可再次定时。配置写入共享，所有实例统一生效；到点若任务平台未登录会记录跳过日志。</div>'+
+    '<div class="note">到达「启动时间」自动开启所选引擎（选择「狂抢任务」时按上面的在途上限 / 领取线程 / 提交并发 / 多页并发加速启动）；到达「停止时间」发出停止指令，<b>到停止时间就不能继续领取任务，先将已领取的任务提交完后再停止</b>。每组配置只触发一次，修改时间或参数重新保存即可再次定时。配置写入共享，所有实例统一生效；到点若任务平台未登录会记录跳过日志。</div>'+
     '<div class="row"><button class="btn" id="scSave">保存设置</button><button class="btn ghost" id="scSync">同步配置 → 全部实例</button><span class="hint" id="scHint"></span></div></div>'+
     '<div class="psec"><h4>运行状态与调度日志</h4><div id="scStatus"><span class="hint">加载中...</span></div></div>';
   // V11.14：控制对象二选一，狂抢模式才展示在途上限 / 领取线程 / 提交并发。
@@ -726,7 +727,8 @@ async function renderSchedulerPanel(c){
     const scheduler={enabled:$('scEnabled').checked,startTime:start,stopTime:stop,
       target:0,intervalMs:0,
       mode:$('scModeRush').checked?'rush':'auto',
-      maxPending:scClamp('scMaxPending',10),takeConcurrency:scClamp('scTake',1),submitConcurrency:scClamp('scSubmit',10)};
+      maxPending:scClamp('scMaxPending',10),takeConcurrency:scClamp('scTake',1),submitConcurrency:scClamp('scSubmit',10),
+      pageParallel:$('scPageParallel').checked};
     try{
       await api('/api/console/scheduler',{scheduler},'POST');
       $('scHint').innerHTML=gTag('已保存，所有实例统一生效','ok');
@@ -745,6 +747,7 @@ async function gLoadSchedulerStatus(){
     const logs=(s.logs||[]).slice(0,30).map(l=>'<tr><td class="mono">'+esc(l.time)+'</td><td>'+esc(l.msg)+'</td></tr>').join('');
     box.innerHTML='<div class="row" style="gap:10px">'+gTag(s.enabled?'已启用':'未启用',s.enabled?'ok':'')+
       gTag('控制对象：'+(cfg.mode==='rush'?'狂抢任务':'自动循环'),'ok')+
+      (cfg.mode==='rush'?gTag('多页并发加速：'+(cfg.pageParallel?'开启':'关闭'),cfg.pageParallel?'ok':''):'')+
       gTag(s.inWindow?'运行窗口内':'窗口外')+gTag(s.running?'进行中':'未运行',s.running?'ok':'')+
       '<span class="hint">当前 '+esc(s.now||'-')+'</span></div>'+
       '<div class="hint">当前配置已触发：启动 '+(s.fired?.start?'是':'否')+' / 停止 '+(s.fired?.stop?'是':'否')+(s.lastAction?' · 上次动作：'+esc(s.lastAction.type)+' '+esc(s.lastAction.at):'')+'</div>'+
