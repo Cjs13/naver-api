@@ -658,12 +658,18 @@ function paintRush(s){
   const wait=s.waiting?'<span class="tag warn">已达上限，等待提交释放名额</span>':'';
   const target=s.target>0?s.target:'不限';
   const logs=s.logs.length?s.logs.slice(0,2).map(l=>'<div style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join(''):'<span class="muted">暂无运行日志</span>';
+  // V11.15：提交链路观测——平均/峰值耗时、单次上传体积、超时次数，便于定位堵塞在哪一段。
+  const sm=s.submit||{};
+  const chain=sm.count
+    ?'平均 '+Math.round(sm.avgRequestMs||0)+'ms / 峰值 '+Math.round(sm.maxRequestMs||0)+'ms · '+Math.round((sm.avgBytes||0)/1024)+'KB/次'+(sm.timeouts?' · 超时 '+sm.timeouts+' 次':'')
+    :'暂无提交记录';
   box.innerHTML='<div class="grid">'
     +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
     +'<div class="stat"><div class="k">在途任务 / 上限</div><div class="v">'+pending+' / '+s.maxPending+'</div></div>'
     +'<div class="stat"><div class="k">领取线程 / 正在领取</div><div class="v">'+(s.takeConcurrency||1)+' / '+taking+'</div></div>'
     +'<div class="stat"><div class="k">并发提交 / 上限</div><div class="v">'+(s.submitting?s.submitting.length:0)+' / '+(s.submitConcurrency||s.maxPending)+'</div></div>'
     +'<div class="stat"><div class="k">提交加速</div><div class="v" style="font-size:13px">'+(s.pageParallel?'多页并发 · 先领先提交':'逐页串行 · 先领先提交')+'</div></div>'
+    +'<div class="stat"><div class="k">提交链路（官方往返）</div><div class="v" style="font-size:13px">'+chain+'</div></div>'
     +'<div class="stat"><div class="k">已领取 / 完成 / 失败</div><div class="v">'+s.taken+' / '+s.completed+' / '+s.failed+'</div></div>'
     +'<div class="stat"><div class="k">完成目标</div><div class="v">'+target+'</div></div>'
     +'<div style="margin-top:10px">'+wait+'</div>'

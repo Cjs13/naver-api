@@ -15,7 +15,7 @@ import {transportInfo} from './naver.mjs';
 import {
   taskStatus, taskLogin, taskLogout, taskList, taskTake, taskFetchPage, taskSubmitPage, taskSubmitAll,
   taskQueryStats, autoStatus, autoStart, autoStop, rushStatus, rushStart, rushStop,
-  drainStatus, setDrainRoundRobin,
+  drainStatus, setDrainRoundRobin, taskSubmitStats,
   batchAccountQuery,
 } from './task-platform.mjs';
 import {parseAccountsXlsx, buildResultXlsx, buildExportFilename} from './account-xlsx.mjs';
@@ -320,6 +320,8 @@ app.post('/api/task/submit', {
 }, async (req) => taskSubmitPage(req.body.page, req.body.data));
 // 按任务列表逐项提交：每个任务从第一页开始，收到 task complete 才进入下一个。
 app.post('/api/task/submit/all', async () => taskSubmitAll());
+// V11.15：提交链路耗时/字节数观测，用于区分本地构造慢、上传慢、官方接口慢。
+app.get('/api/task/submit/stats', async () => taskSubmitStats());
 
 // 与任务平台官方 cURL 同款：GET 查询字符串，参数名/顺序/编码保持一致，值不带引号。
 // 例：GET /api/task/query?et=2026-12-09+23:59:59&st=2026-12-09+00:00:00

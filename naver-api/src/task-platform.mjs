@@ -31,6 +31,8 @@ let pageFetcher = null;
 export function __setPageFetcher(fn) { pageFetcher = fn; }
 // 仅供测试验证连接池是否复用；返回当前缓存的 dispatcher 实例。
 export function __dispatcherIdentity() { return dispatcher(); }
+// 仅供测试验证提交专用连接池与通用池相互独立。
+export function __submitDispatcherIdentity() { return submitDispatcher(); }
 
 function fail(code, status = 400, detail) {
   throw new PublicError(status, code, detail);
@@ -63,31 +65,41 @@ export function taskStatus() {
   };
 }
 
-// 连接池复用：同一代理配置下只创建一个 Agent，避免每个请求都重新 TCP+TLS 握手。
+// 连接池复用：同一代理配置下只创建一对 Agent，避免每个请求都重新 TCP+TLS 握手。
+// V11.15：通用池（登录/列表/领取/查询）与提交池分离。提交每页要上传约 390KB，
+// 与轻量 GET 共用一个 Agent 时大 body 会占住连接队列，把领取一起拖慢。
 // 代理设置变化时才重建（先关旧池，避免泄漏）。
-let dispatcherCache = null; // {proxy, agent}
+let dispatcherCache = null; // {proxy, agent, submitAgent}
+function makeAgents(proxy) {
+  if (!proxy) {
+    const opts = {connect: {rejectUnauthorized: true}};
+    return {agent: new Agent(opts), submitAgent: new Agent(opts)};
+  }
+  let parsed;
+  try { parsed = new URL(proxy); } catch { fail('TASK_INVALID_PROXY'); }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    fail('TASK_INVALID_PROXY');
+  }
+  const opts = {uri: proxy, requestTls: {rejectUnauthorized: true}, proxyTls: {rejectUnauthorized: true}};
+  return {agent: new ProxyAgent(opts), submitAgent: new ProxyAgent(opts)};
+}
 function dispatcher() {
   const proxy = (getState().settings.proxy || '').trim();
   if (dispatcherCache && dispatcherCache.proxy === proxy) return dispatcherCache.agent;
-  let agent;
-  if (!proxy) {
-    agent = new Agent({connect: {rejectUnauthorized: true}});
-  } else {
-    let parsed;
-    try { parsed = new URL(proxy); } catch { fail('TASK_INVALID_PROXY'); }
-    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.pathname !== '/' || parsed.search || parsed.hash) {
-      fail('TASK_INVALID_PROXY');
-    }
-    agent = new ProxyAgent({uri: proxy, requestTls: {rejectUnauthorized: true}, proxyTls: {rejectUnauthorized: true}});
-  }
-  if (dispatcherCache?.agent) {
+  const {agent, submitAgent} = makeAgents(proxy);
+  if (dispatcherCache) {
     try { void dispatcherCache.agent.close(); } catch {}
+    try { void dispatcherCache.submitAgent.close(); } catch {}
   }
-  dispatcherCache = {proxy, agent};
+  dispatcherCache = {proxy, agent, submitAgent};
   return agent;
 }
+function submitDispatcher() {
+  dispatcher();
+  return dispatcherCache.submitAgent;
+}
 
-async function platformRequest(path, {method = 'GET', token, body, headers: extraHeaders, timeout = 20000} = {}) {
+async function platformRequest(path, {method = 'GET', token, body, headers: extraHeaders, timeout = 20000, pool = 'default'} = {}) {
   const headers = {accept: 'application/json', ...(extraHeaders || {})};
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (token) headers.authorization = `Bearer ${token}`;
@@ -97,7 +109,7 @@ async function platformRequest(path, {method = 'GET', token, body, headers: extr
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      dispatcher: dispatcher(),
+      dispatcher: pool === 'submit' ? submitDispatcher() : dispatcher(),
       signal: AbortSignal.timeout(timeout),
     });
   } catch (e) {
@@ -305,15 +317,6 @@ function loadTemplate() {
 }
 
 // V7 优化：模板骨架只序列化一次，之后每页仅做占位符替换，避免每页 structuredClone + stringify 整个 648KB 对象。
-const PH = {
-  query: '"@@NAVER_TPL_QUERY@@"',
-  sort: '"@@NAVER_TPL_SORT@@"',
-  page: '"@@NAVER_TPL_PAGE@@"',
-  min: '"@@NAVER_TPL_MIN@@"',
-  max: '"@@NAVER_TPL_MAX@@"',
-  iq: '"@@NAVER_TPL_IQ@@"',
-  eq: '"@@NAVER_TPL_EQ@@"',
-};
 let templateSkeletonCache = null;
 function templateSkeleton() {
   if (templateSkeletonCache) return templateSkeletonCache;
@@ -353,36 +356,73 @@ function taskLinkParams(page, task = session.task) {
   };
 }
 
+// V11.15：一次扫描替换全部占位符（原来 7 次全量 split/join，每次都要遍历约 390KB）。
+// 用 replace 回调也天然避免了替换值里再出现占位符文本被二次替换的问题。
+const TPL_TOKEN_RE = /"@@NAVER_TPL_(QUERY|SORT|PAGE|MIN|MAX|IQ|EQ)@@"/g;
 // 用模板 + 任务参数生成该页 data。返回 JSON 字符串（平台要求 data 为字符串）。
-// 占位符替换顺序：先替换短字段，最后替换 query，避免 query 内容里若含占位符文本被误替换。
 function buildDataFromTemplate(params) {
-  let out = templateSkeleton();
-  const sub = (token, value) => { out = out.split(token).join(JSON.stringify(value)); };
-  sub(PH.sort, params.sort);
-  sub(PH.page, params.pagingIndex);
-  sub(PH.min, params.minPrice);
-  sub(PH.max, params.maxPrice);
-  sub(PH.iq, params.iq ?? []);
-  sub(PH.eq, params.eq ?? []);
-  sub(PH.query, params.query);
-  return out;
+  const values = {
+    QUERY: params.query,
+    SORT: params.sort,
+    PAGE: params.pagingIndex,
+    MIN: params.minPrice,
+    MAX: params.maxPrice,
+    IQ: params.iq ?? [],
+    EQ: params.eq ?? [],
+  };
+  return templateSkeleton().replace(TPL_TOKEN_RE, (_m, key) => JSON.stringify(values[key]));
 }
 
 export async function taskFetchPage(page, task = session.task) {
   if (!task) fail('TASK_NO_TASK', 409);
   const params = taskLinkParams(page, task);
   if (!params.query) fail('TASK_NO_QUERY', 409);
-  // 测试注入的抓取器优先；生产走内置模板 + 参数替换。
-  const data = pageFetcher
-    ? await pageFetcher({query: params.query, page, ctx: session.fetchCtx, params})
-    : buildDataFromTemplate(params);
-  try { JSON.parse(data); } catch { fail('TASK_FETCH_BAD_JSON', 502); }
-  return {page, url: params.url, data};
+  // 测试注入的抓取器优先，其返回值仍需校验 JSON 合法性。
+  if (pageFetcher) {
+    const data = await pageFetcher({query: params.query, page, ctx: session.fetchCtx, params});
+    try { JSON.parse(data); } catch { fail('TASK_FETCH_BAD_JSON', 502); }
+    return {page, url: params.url, data};
+  }
+  // V11.15：内置模板骨架是本地常量、已在 templateSkeleton() 中序列化过，
+  // 每页再 JSON.parse 一遍纯属浪费（约 1.8ms 同步阻塞）。
+  return {page, url: params.url, data: buildDataFromTemplate(params)};
+}
+
+// ===== 提交链路观测（V11.15）=====
+// 提交慢时区分三段：本地构造（模板替换）、上传字节数、官方接口往返耗时。
+const SUBMIT_TIMEOUT_MS = 12000; // 20s 挂死会白占 submitConcurrency 名额，改为更快失败
+let submitMetrics = {
+  count: 0, bytes: 0, buildMs: 0, requestMs: 0,
+  lastRequestMs: 0, maxRequestMs: 0, timeouts: 0, failures: 0,
+};
+export function taskSubmitStats() {
+  const m = submitMetrics;
+  return {
+    ...m,
+    avgRequestMs: m.count ? m.requestMs / m.count : 0,
+    avgBuildMs: m.count ? m.buildMs / m.count : 0,
+    avgBytes: m.count ? m.bytes / m.count : 0,
+    timeoutMs: SUBMIT_TIMEOUT_MS,
+  };
+}
+function recordSubmit(buildMs, bytes, requestMs, err) {
+  const m = submitMetrics;
+  m.count++;
+  m.buildMs += buildMs;
+  m.bytes += bytes;
+  m.requestMs += requestMs;
+  m.lastRequestMs = requestMs;
+  m.maxRequestMs = Math.max(m.maxRequestMs, requestMs);
+  if (err) {
+    m.failures++;
+    if (err?.code === 'TASK_TIMEOUT') m.timeouts++;
+  }
 }
 
 export async function taskSubmitPage(page, dataOverride, task = session.task) {
   if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
   if (!task) fail('TASK_NO_TASK', 409);
+  const buildStart = performance.now();
   let data = dataOverride;
   if (data === undefined || data === null) {
     const fetched = await taskFetchPage(page, task);
@@ -399,7 +439,20 @@ export async function taskSubmitPage(page, dataOverride, task = session.task) {
     },
     tag: TAG,
   };
-  const out = await platformRequest(ENDPOINTS.submit, {method: 'POST', token: session.tk, body: payload});
+  const bytes = Buffer.byteLength(payload.res.data);
+  const buildMs = performance.now() - buildStart;
+  const reqStart = performance.now();
+  let out;
+  try {
+    out = await platformRequest(ENDPOINTS.submit, {
+      method: 'POST', token: session.tk, body: payload,
+      pool: 'submit', timeout: SUBMIT_TIMEOUT_MS,
+    });
+  } catch (e) {
+    recordSubmit(buildMs, bytes, performance.now() - reqStart, e);
+    throw e;
+  }
+  recordSubmit(buildMs, bytes, performance.now() - reqStart, null);
   const desc = typeof out.desc === 'string' ? out.desc : '';
   return {
     page,
@@ -618,6 +671,7 @@ export function autoStatus() {
     finishedAt: runner.finishedAt,
     logs: runner.logs.slice(),
     drain: drainStatus(),
+    submit: taskSubmitStats(),
   };
 }
 
@@ -832,6 +886,7 @@ export function rushStatus() {
     finishedAt: rush.finishedAt,
     logs: rush.logs.slice(),
     drain: drainStatus(),
+    submit: taskSubmitStats(),
   };
 }
 

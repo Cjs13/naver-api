@@ -286,3 +286,20 @@ test('V11.14 rush dialog and scheduler hide target/interval, mode-dependent rush
   const c = read('naver-api/console/index.html');
   assert(c.includes('const pending=Math.max(0,Number(s.pending)||0),taking=Math.max(0,Number(s.taking)||0);'), 'instance console clamps displayed counters');
 });
+
+test('V11.15 submit link: separate pool, single-pass template, shorter timeout, observable stats', () => {
+  const tp = read('naver-api/src/task-platform.mjs');
+  assert(tp.includes('submitDispatcher') && tp.includes("pool === 'submit' ? submitDispatcher() : dispatcher()"),
+    'submissions use a dedicated connection pool');
+  assert(tp.includes('TPL_TOKEN_RE') && tp.includes('.replace(TPL_TOKEN_RE'), 'one-pass placeholder substitution');
+  assert(!tp.includes('const PH = {'), 'seven full-string split/join passes removed');
+  assert(tp.includes('SUBMIT_TIMEOUT_MS = 12000') && tp.includes('timeout: SUBMIT_TIMEOUT_MS'), 'submit-specific shorter timeout');
+  assert(tp.includes('export function taskSubmitStats') && tp.includes('submit: taskSubmitStats()'),
+    'submit metrics exported and attached to engine status');
+  assert(tp.includes('if (pageFetcher)') && tp.includes('TASK_FETCH_BAD_JSON'), 'injected fetcher output still validated');
+  assert(tp.includes('return {page, url: params.url, data: buildDataFromTemplate(params)}'), 'built-in template skips redundant JSON.parse');
+  const sv = read('naver-api/src/server.mjs');
+  assert(sv.includes("'/api/task/submit/stats'"), 'stats endpoint exposed');
+  const c = read('naver-api/console/index.html');
+  assert(c.includes('提交链路（官方往返）') && c.includes('avgRequestMs'), 'rush panel shows submit chain metrics');
+});
