@@ -662,6 +662,7 @@ function paintRush(s){
   const sm=s.submit||{};
   const chain=sm.count
     ?'平均 '+Math.round(sm.avgRequestMs||0)+'ms / 峰值 '+Math.round(sm.maxRequestMs||0)+'ms · '+Math.round((sm.avgBytes||0)/1024)+'KB/次'+(sm.timeouts?' · 超时 '+sm.timeouts+' 次':'')
+      +(sm.retried?' · 重试 '+sm.retried+' 次':'')+(sm.discarded?' · 放弃 '+sm.discarded+' 个':'')
     :'暂无提交记录';
   box.innerHTML='<div class="grid">'
     +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
@@ -673,7 +674,8 @@ function paintRush(s){
     +'<div class="stat"><div class="k">已领取 / 完成 / 失败</div><div class="v">'+s.taken+' / '+s.completed+' / '+s.failed+'</div></div>'
     +'<div class="stat"><div class="k">完成目标</div><div class="v">'+target+'</div></div>'
     +'<div style="margin-top:10px">'+wait+'</div>'
-    +'<div class="muted" style="margin-top:8px;word-break:break-all">提交队列（先领先提交）：'+((s.queue&&s.queue.length)?esc(s.queue.join(' → ')):'空')+'</div>'
+    +'<div class="muted" style="margin-top:8px;word-break:break-all">排队待提交 '+(s.queued||0)+' 个 · 重试中 '+(s.retrying||0)+' 个 · 已放弃 '+(s.discarded||0)+' 个</div>'
+    +'<div class="muted" style="margin-top:4px;word-break:break-all">提交队列（先领先提交）：'+((s.queue&&s.queue.length)?esc(s.queue.join(' → ')):'空')+'</div>'
     +'<div style="margin-top:10px;max-height:200px;overflow:auto">'+logs+'</div>';
 }
 async function startAuto(){

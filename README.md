@@ -35,6 +35,8 @@ V11.14 补充：①总控台「开启狂抢任务」参数弹窗与「定时任�
 
 V11.15 补充（提交链路提速与可观测）：①**提交连接池与通用池分离**——提交每页要上传约 390KB 数据，原来与登录/列表/领取共用一个 undici Agent，大 body 会占住连接队列把轻量 GET 一起拖慢；现拆成 `agent` / `submitAgent` 两个池（代理变更时同步重建），`platformRequest` 用 `pool:'submit'` 选池。②**模板构造单次扫描**：占位符替换由 7 次全量 `split().join()`（每次遍历约 390KB）改为一次 `replace(TPL_TOKEN_RE, ...)`，实测每页 2.608ms → 0.386ms；内置模板骨架是本地常量，去掉每页多余的 `JSON.parse` 校验（约 2.576ms），注入式抓取器仍保留校验。③**提交专用超时 12s**（原 20s），避免慢请求挂死白占 `submitConcurrency` 名额。④**提交链路观测**：`taskSubmitStats()` 记录次数、上传字节数、本地构造耗时、官方往返耗时（平均/峰值）、超时/失败数；`autoStatus`/`rushStatus` 暴露 `submit` 字段，新增 `GET /api/task/submit/stats`，实例控制台狂抢面板新增「提交链路（官方往返）」一格显示平均/峰值耗时、单次上传体积、超时次数。
 
+V11.16 补充（提升提交吞吐）：实测 63 实例同时跑狂抢时，官方提交平均往返 7.4~8.4s、超时率 35~50%（峰值恰好撞在 12s 超时线），领取端 10 线程高频返回 `TASK_INVALID`，导致「已领取」持续增长而「已完成」跟不上。①**失败任务有界重试**：新增 `rushFailTask()` 与 `RUSH_MAX_SUBMIT_RETRIES=3`，超时/异常/未完成的任务按 300/600/900ms 退避后 `unshift` 回队头（老任务优先于新抢的），取代 `rushDiscarded` 的永久放弃；停止时统一取消待回队定时器。②**慢页不再拖住整个任务**：`pageParallel` 由 `Promise.allSettled` 等全部页改为任一页 `taskComplete` 立即收工，剩余页请求后台自然结束，避免一个超时页白占 `submitConcurrency` 名额 8~12 秒。③**领取失败自适应退避**：连续 `TASK_INVALID` 按 300/600/1200/2400/3000ms 退避，任一线程抢到即重置，消掉多线程高频空转。④**提交超时 12s → 8s**，快速失败并交给重试。⑤统计新增 `retried`/`discarded`，`rushStatus` 暴露 `queued`/`retrying`/`discarded`，狂抢面板显示「排队待提交 / 重试中 / 已放弃」与提交链路里的重试、放弃次数。drain 的「早优先 + 单任务连续 3 次重试」串行语义与 FIFO 顺序保持不变。
+
 ---
 
 ## 快速开始

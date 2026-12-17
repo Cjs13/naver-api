@@ -107,7 +107,9 @@ test('V11.8 rush mode: FIFO submission, event-driven pool, multi-page parallel a
   assert(tp.includes('rushActive.size < rush.submitConcurrency'), 'submission concurrency is independently configurable');
   assert(tp.includes('rushTakeWorker') && tp.includes('rushTakeReserved'), 'taking thread pool reserves in-flight slots');
   assert(tp.includes('Array.from({length: workers}') && tp.includes('TASK_RUSH_INVALID_TAKE_CONCURRENCY'), 'takeConcurrency is configurable and validated');
-  assert(tp.includes('Promise.allSettled(out.pageList.map'), 'pages of one task are submitted concurrently for speed');
+  assert(tp.includes('const settled = out.pageList.map((page) => taskSubmitPage(page, undefined, task).then('),
+    'pages of one task are submitted concurrently for speed');
+  assert(!tp.includes('await Promise.allSettled(out.pageList.map'), 'no longer waits for the slowest/timeout page');
   assert(tp.includes('pending >= rush.maxPending') && tp.includes('暂停抢任务'), 'wait for submissions to free a slot');
   assert(tp.includes('taskSubmitPage(page, undefined, task)'), 'submission is parameterized so it can run concurrently');
   assert(!tp.includes('session.task = previous'), 'no global session.task rewriting during parallel submission');
@@ -293,7 +295,7 @@ test('V11.15 submit link: separate pool, single-pass template, shorter timeout, 
     'submissions use a dedicated connection pool');
   assert(tp.includes('TPL_TOKEN_RE') && tp.includes('.replace(TPL_TOKEN_RE'), 'one-pass placeholder substitution');
   assert(!tp.includes('const PH = {'), 'seven full-string split/join passes removed');
-  assert(tp.includes('SUBMIT_TIMEOUT_MS = 12000') && tp.includes('timeout: SUBMIT_TIMEOUT_MS'), 'submit-specific shorter timeout');
+  assert(tp.includes('SUBMIT_TIMEOUT_MS = 8000') && tp.includes('timeout: SUBMIT_TIMEOUT_MS'), 'submit-specific shorter timeout');
   assert(tp.includes('export function taskSubmitStats') && tp.includes('submit: taskSubmitStats()'),
     'submit metrics exported and attached to engine status');
   assert(tp.includes('if (pageFetcher)') && tp.includes('TASK_FETCH_BAD_JSON'), 'injected fetcher output still validated');
@@ -302,4 +304,17 @@ test('V11.15 submit link: separate pool, single-pass template, shorter timeout, 
   assert(sv.includes("'/api/task/submit/stats'"), 'stats endpoint exposed');
   const c = read('naver-api/console/index.html');
   assert(c.includes('提交链路（官方往返）') && c.includes('avgRequestMs'), 'rush panel shows submit chain metrics');
+});
+
+test('V11.16 submit throughput: bounded retries, fast page completion, taking backoff', () => {
+  const tp = read('naver-api/src/task-platform.mjs');
+  assert(tp.includes('RUSH_MAX_SUBMIT_RETRIES = 3') && tp.includes('rushFailTask'), 'failed tasks retry instead of permanent discard');
+  assert(tp.includes('rushQueue.unshift(task)') && tp.includes('submitMetrics.retried++'), 'retries requeue to the head and are counted');
+  assert(tp.includes('RUSH_RETRY_GAP_MS * n'), 'retry delay backs off with attempt count');
+  assert(tp.includes('const settled = out.pageList.map') && tp.includes('x.r.taskComplete) { done = true; resolve(); return; }'),
+    'a task finishes as soon as any page reports task complete');
+  assert(tp.includes('rushTakeFailStreak') && tp.includes('Math.min(3000, 300 * 2 **'), 'taking failures back off adaptively');
+  assert(tp.includes('queued: rushQueue.length') && tp.includes('retrying: rushRetry.size'), 'status exposes queue and retry counts');
+  const c = read('naver-api/console/index.html');
+  assert(c.includes('排队待提交') && c.includes('重试中') && c.includes('sm.retried'), 'console shows queue, retries and discards');
 });

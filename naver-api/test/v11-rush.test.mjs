@@ -23,6 +23,8 @@ let takeDelayMs = 0;
 let activeTakes = 0;
 let maxConcurrentTakes = 0;
 let submitDelayMs = 80;
+let submitFailFirst = 0; // V11.16：前 N 次提交只给 page complete，用于验证失败重试
+let slowPageMs = 0;      // V11.16：page 1 额外延迟，用于验证慢页不拖住整个任务
 let activeSubmits = 0;
 let maxConcurrentSubmits = 0;
 const submitLog = [];
@@ -52,10 +54,14 @@ mock.post('/api/ve/dd56a31a7b86', async (req) => {
   const rec = {taskId, page, start: Date.now(), end: 0};
   submitLog.push(rec);
   try {
-    await new Promise((r) => setTimeout(r, submitDelayMs));
+    await new Promise((r) => setTimeout(r, submitDelayMs + (slowPageMs && page === 1 ? slowPageMs : 0)));
   } finally {
     activeSubmits--;
     rec.end = Date.now();
+  }
+  if (submitFailFirst > 0) {
+    submitFailFirst--;
+    return {res: {code: '200', desc: null}, output: {id: taskId, result: 'SUCCESS', desc: 'page complete'}};
   }
   return {res: {code: '200', desc: null}, output: {id: taskId, result: 'SUCCESS', desc: page >= 2 ? 'task complete' : 'page complete'}};
 });
@@ -315,6 +321,48 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
       }
     });
 
+    await t.test('V11.16 failed submissions are retried instead of being discarded forever', async () => {
+      await task.taskLogin('tester', 'right');
+      takeCount = 0;
+      submitLog.length = 0;
+      takeDelayMs = 0;
+      submitDelayMs = 20;
+      submitFailFirst = 2; // 首个任务的两页都只返回 page complete
+      try {
+        await task.rushStart({target: 0, maxPending: 5, takeConcurrency: 1, submitConcurrency: 1});
+        await waitFor(() => task.rushStatus().completed >= 2, 10000);
+        const s = task.rushStatus();
+        assert.ok(s.submit.retried >= 1, 'submit metrics record retries, got ' + s.submit.retried);
+        assert.ok(s.logs.some((l) => l.msg.includes('次重试排队')), 'retry is visible in rush logs');
+        assert.ok(s.submit.discarded === 0, 'a transient failure does not permanently discard a task');
+      } finally {
+        task.rushStop();
+        await waitFor(() => !task.rushStatus().running);
+        submitFailFirst = 0;
+      }
+    });
+
+    await t.test('V11.16 a slow page no longer holds the whole task until timeout', async () => {
+      await task.taskLogin('tester', 'right');
+      takeCount = 0;
+      submitLog.length = 0;
+      takeDelayMs = 0;
+      submitDelayMs = 20;
+      slowPageMs = 1500; // page 1 远慢于 page 2
+      const started = Date.now();
+      try {
+        await task.rushStart({target: 0, maxPending: 5, takeConcurrency: 1, submitConcurrency: 1});
+        await waitFor(() => task.rushStatus().completed >= 1, 6000);
+        const elapsed = Date.now() - started;
+        assert.ok(elapsed < 1000, 'task completes as soon as one page reports task complete, elapsed=' + elapsed + 'ms');
+      } finally {
+        task.rushStop();
+        await waitFor(() => !task.rushStatus().running);
+        slowPageMs = 0;
+        submitDelayMs = 80;
+      }
+    });
+
     await t.test('rush requires login and validates maxPending', async () => {
       task.taskLogout();
       assert.throws(() => task.rushStart({target: 1}), (e) => e.code === 'TASK_NOT_LOGGED_IN');
@@ -323,6 +371,8 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
       assert.throws(() => task.rushStart({maxPending: 21}), (e) => e.code === 'TASK_RUSH_INVALID_MAX_PENDING');
     });
   } finally {
+    // V11.16：提前完成会留下后台页请求/keep-alive 连接，先主动断开再关闭 mock，避免 close 长等。
+    mock.server.closeAllConnections?.();
     await mock.close();
   }
 });

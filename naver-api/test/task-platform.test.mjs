@@ -300,7 +300,7 @@ test('task platform full flow', async (t) => {
 
     await t.test('V11.15 submit stats expose bytes, build time and round-trip timing', async () => {
       const before = task.taskSubmitStats();
-      assert.equal(before.timeoutMs, 12000);
+      assert.equal(before.timeoutMs, 8000);
       await task.taskTake({refreshList: false});
       await task.taskSubmitPage(1);
       const after = task.taskSubmitStats();
@@ -312,8 +312,8 @@ test('task platform full flow', async (t) => {
 
     await t.test('V11.15 engine status exposes submit stats', async () => {
       const s = task.rushStatus(), a = task.autoStatus();
-      assert.equal(s.submit.timeoutMs, 12000);
-      assert.equal(a.submit.timeoutMs, 12000);
+      assert.equal(s.submit.timeoutMs, 8000);
+      assert.equal(a.submit.timeoutMs, 8000);
       assert.equal(s.submit.count, a.submit.count);
     });
 
