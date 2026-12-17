@@ -667,7 +667,7 @@ function paintRush(s){
   box.innerHTML='<div class="grid">'
     +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
     +'<div class="stat"><div class="k">已领取未完成 / 上限</div><div class="v">'+pending+' / '+s.maxPending+'</div></div>'
-    +'<div class="stat"><div class="k">领取线程 / 正在领取</div><div class="v">'+(s.takeConcurrency||1)+' / '+taking+'（预约上限 '+(s.takeLimit||1)+'）</div></div>'
+    +'<div class="stat"><div class="k">领取线程 / 正在领取</div><div class="v">'+(s.takeConcurrency||1)+' / '+taking+'（可同时在飞 '+(s.takeLimit||1)+'）</div></div>'
     +'<div class="stat"><div class="k">并发提交 / 上限</div><div class="v">'+(s.submitting?s.submitting.length:0)+' / '+(s.submitConcurrency||s.maxPending)+'</div></div>'
     +'<div class="stat"><div class="k">提交加速</div><div class="v" style="font-size:13px">'+(s.pageParallel?'多页并发 · 先领先提交':'逐页串行 · 先领先提交')+'</div></div>'
     +'<div class="stat"><div class="k">提交链路（官方往返）</div><div class="v" style="font-size:13px">'+chain+'</div></div>'
@@ -676,7 +676,8 @@ function paintRush(s){
     +'<div style="margin-top:10px">'+wait+'</div>'
     +'<div class="muted" style="margin-top:8px;word-break:break-all">排队待提交 '+(s.queued||0)+' 个 · 重试中 '+(s.retrying||0)+' 个 · 已放弃 '+(s.discarded||0)+' 个</div>'
     +'<div class="muted" style="margin-top:4px;word-break:break-all">提交队列（先领先提交）：'+((s.queue&&s.queue.length)?esc(s.queue.join(' → ')):'空')+'</div>'
-    +'<div class="muted" style="margin-top:4px">在途上限 = 已领取未完成 + 正在领取；达上限暂停领取，领取与提交全程并行</div>'
+    +'<div class="muted" style="margin-top:4px">领取请求累计 '+(s.takeCalls||0)+' 次（失败 '+(s.takeFails||0)+' 次）· 失败立即重试</div>'
+    +'<div class="muted" style="margin-top:4px">流水线：领取线程全速循环抢单 → 抢到立刻入队并行提交 → 两边同时运行；在途上限 = 已领取未完成 + 正在领取，只有达上限才暂停领取，提交完成立刻补位</div>'
     +'<div style="margin-top:10px;max-height:200px;overflow:auto">'+logs+'</div>';
 }
 async function startAuto(){

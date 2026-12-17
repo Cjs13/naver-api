@@ -24,6 +24,8 @@ let activeTakes = 0;
 let maxConcurrentTakes = 0;
 let submitDelayMs = 80;
 let submitFailFirst = 0; // V11.16：前 N 次提交只给 page complete，用于验证失败重试
+let takeInvalidFirst = 0; // V11.19：前 N 次领取返回空任务（TASK_INVALID），验证失败立刻重试而非退避
+let delayJitter = false;  // V11.19：给 mock 延迟加确定性错峰，模拟真实官方 RTT 抖动，避免等延迟造成的假同步波峰
 let slowPageMs = 0;      // V11.16：page 1 额外延迟，用于验证慢页不拖住整个任务
 let activeSubmits = 0;
 let maxConcurrentSubmits = 0;
@@ -36,9 +38,13 @@ mock.get('/api/ve/362b39b733dd', async () => {
   activeTakes++;
   maxConcurrentTakes = Math.max(maxConcurrentTakes, activeTakes);
   try {
-    if (takeDelayMs > 0) await new Promise((r) => setTimeout(r, takeDelayMs));
+    if (takeDelayMs > 0) await new Promise((r) => setTimeout(r, takeDelayMs + (delayJitter ? (takeCount % 4) * 12 : 0)));
   } finally {
     activeTakes--;
+  }
+  if (takeInvalidFirst > 0) {
+    takeInvalidFirst--;
+    return {res: {code: '200', desc: null}, output: {}};
   }
   const id = 'RUSH' + (++takeCount);
   return {res: {code: '200', desc: null}, output: {
@@ -57,7 +63,8 @@ mock.post('/api/ve/dd56a31a7b86', async (req) => {
     pendingAt: statusAt.pending, takingAt: statusAt.taking};
   submitLog.push(rec);
   try {
-    await new Promise((r) => setTimeout(r, submitDelayMs + (slowPageMs && page === 1 ? slowPageMs : 0)));
+    const jitter = delayJitter ? ((Number(String(taskId).replace(/\D+/g, '')) || 0) % 3) * 25 : 0;
+    await new Promise((r) => setTimeout(r, submitDelayMs + jitter + (slowPageMs && page === 1 ? slowPageMs : 0)));
   } finally {
     activeSubmits--;
     rec.end = Date.now();
@@ -372,6 +379,7 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
       submitLog.length = 0;
       takeDelayMs = 60;    // 领取请求慢，模拟官方领取通道
       submitDelayMs = 150; // 提交更慢，模拟官方提交拥塞
+      delayJitter = true;  // V11.19：真实 RTT 有抖动，避免等延迟让 10 线程齐射/齐完成变成假同步波峰
       activeTakes = 0; maxConcurrentTakes = 0;
       activeSubmits = 0; maxConcurrentSubmits = 0;
       const samples = {maxTaking: 0, maxTotal: 0, maxSubmitting: 0, submitWhileTaking: false};
@@ -383,26 +391,54 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
         if (s.submitting.length && s.taking > 0) samples.submitWhileTaking = true;
       }, 5);
       try {
+        const startedAt = Date.now();
         const s0 = await task.rushStart({maxPending: 10, takeConcurrency: 10, submitConcurrency: 10});
-        assert.equal(s0.takeLimit, 5, 'taking reservations are capped at half of maxPending');
+        assert.equal(s0.takeLimit, 10, 'V11.19: all configured taking threads may be in flight at once within the cap');
         await waitFor(() => task.rushStatus().completed >= 4, 15000);
         const s = task.rushStatus();
-        assert.ok(samples.maxTaking <= 5, 'taking requests never occupy more than half the cap, got ' + samples.maxTaking);
+        assert.ok(samples.maxTaking <= 10, 'taking requests never exceed the configured threads/cap, got ' + samples.maxTaking);
+        assert.ok(s.takeCalls > 0 && s.takeFails === 0, 'take request counters track the firehose without failures');
         assert.ok(samples.maxTotal <= 10, 'pending + taking never exceeds cap, got ' + samples.maxTotal);
         assert.ok(s.pending + s.taking <= 10, 'current status respects the shared cap');
-        assert.ok(submitLog.length && submitLog[0].takenAt < 10,
-          'first submission starts before taking fills the cap, takenAt=' + (submitLog[0]?.takenAt));
-        assert.ok(submitLog[0].takenAt <= 5, 'first submission starts while taking reservations are still in flight');
+        assert.ok(submitLog.length, 'tasks grabbed by taking are dispatched to the submit pool');
+        const firstSubmitMs = submitLog[0].start - startedAt;
+        assert.ok(firstSubmitMs < 400, 'first submission fires right after the first take returns (take RTT 60ms), no batch wait: ' + firstSubmitMs + 'ms');
         assert.ok(samples.submitWhileTaking, 'submission runs while taking requests are in flight');
         assert.ok(samples.maxSubmitting > 1, 'submissions are parallel throughout, max=' + samples.maxSubmitting);
         assert.ok(maxConcurrentSubmits > 1, 'real submit requests overlap');
         assert.ok(maxConcurrentTakes > 1, 'taking also stays parallel, max=' + maxConcurrentTakes);
-        assert.ok(maxConcurrentTakes <= 5, 'taking reservations respect the gate');
+        assert.ok(maxConcurrentTakes > 5, 'V11.19: no half-reservation gate — more than half the threads fire at once, max=' + maxConcurrentTakes);
+        assert.ok(maxConcurrentTakes <= 10, 'taking stays bounded by configured threads');
       } finally {
         task.rushStop();
         await waitFor(() => !task.rushStatus().running);
         clearInterval(sampler);
+        delayJitter = false;
         takeDelayMs = 0;
+        submitDelayMs = 80;
+      }
+    });
+
+    await t.test('V11.19 take failures retry immediately without exponential backoff', async () => {
+      await task.taskLogin('tester', 'right');
+      takeCount = 0;
+      submitLog.length = 0;
+      takeDelayMs = 0;
+      submitDelayMs = 20;
+      takeInvalidFirst = 3; // 前 3 次领取返回空任务（TASK_INVALID），旧退避会等 300+600+1200ms
+      const started = Date.now();
+      try {
+        await task.rushStart({maxPending: 5, takeConcurrency: 1, submitConcurrency: 3});
+        await waitFor(() => submitLog.length > 0, 4000);
+        const firstSubmitMs = Date.now() - started;
+        const s = task.rushStatus();
+        assert.equal(s.takeFails >= 3, true, 'invalid takes are counted as failures, got ' + s.takeFails);
+        assert.ok(s.takeCalls >= 4, 'take loop keeps firing: 3 failures + at least 1 success, got ' + s.takeCalls);
+        assert.ok(firstSubmitMs < 1000, 'first submit starts right after immediate retries, took ' + firstSubmitMs + 'ms');
+      } finally {
+        task.rushStop();
+        await waitFor(() => !task.rushStatus().running);
+        takeInvalidFirst = 0;
         submitDelayMs = 80;
       }
     });

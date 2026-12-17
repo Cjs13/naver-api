@@ -782,13 +782,13 @@ async function autoLoop() {
 }
 
 // ===== 狂抢任务引擎（领取与提交并行；提交按"先领取先提交"FIFO，并可并发提交）=====
-// 领取循环持续抢任务；手上"未完成且未放弃"的任务达到 maxPending（默认 10）时暂停领取，
-// 等并发提交把任务做掉、名额释放后继续抢。
+// 领取循环全速持续抢单：只要「已领取未完成 + 正在领取」没占满 maxPending，takeConcurrency 个线程
+// 就一直循环请求，抢到任务立刻入队并马上派发提交；提交侧是独立并发池，两边同时运行（流水线）。
 // V11.8：领取侧改为可配置线程数的 worker 池（takeConcurrency），并用 rushTakeReserved
 // 预约在途名额，保证多线程同时抢任务也不会突破 maxPending 上限。
-// V11.17：区分「已领取未完成」（pending）与「正在领取预约」（taking），两者共享 maxPending；
-// 领取预约上限为 ceil(maxPending/2)，另一半名额始终留给已领取任务并行提交，
-// 因此第一个任务领到即开始提交，全程领取与提交并行，不会等领满上限才启动。
+// V11.17：区分「已领取未完成」（pending）与「正在领取预约」（taking），两者共享 maxPending。
+// V11.19：去掉 V11.17 的「预约只能占一半名额」闸门与领取失败的指数退避——领取接口全速循环请求，
+// 唯一刹车是用户在途上限；上限达满即暂停，任一提交完成释放名额立即补位，继续下一轮抢单。
 // 状态只在进程内存，服务重启即清空。
 const RUSH_DEFAULT_MAX_PENDING = 10;
 const RUSH_DEFAULT_TAKE_CONCURRENCY = 1;
@@ -816,13 +816,17 @@ let rush = {
 // 避免官方偶发超时后任务永远挂在任务表里、越堆越多。
 const RUSH_MAX_SUBMIT_RETRIES = 3;
 const RUSH_RETRY_GAP_MS = 300;
+// V11.19：领取失败不再指数退避（空任务/瞬时错误立刻重发下一次），仅当一轮请求快到没有产生
+// 自然节流时补足到这个最小间隔，防止纯 CPU 空转把事件循环打满。
+const RUSH_TAKE_MIN_LOOP_MS = 40;
 let rushStopRequested = false;
 let rushTakeDone = false;
 let rushDiscarded = new Set(); // 重试次数用尽、本轮放弃的任务 ID
 let rushRetry = new Map();     // taskId -> 已重试次数
 let rushRetryTimers = new Set(); // 待回队的重试定时器，停止时统一取消
 let rushRetryPending = 0;      // 已领取、正等待退避回队的重试任务数（仍占在途名额）
-let rushTakeFailStreak = 0;    // 连续领取失败次数，用于自适应退避
+let rushTakeCalls = 0;         // 狂抢启动以来发出的领取请求总数（观测"全速循环"是否真的在跑）
+let rushTakeFails = 0;         // 其中失败（空任务 / 官方异常）的次数
 let rushQueue = [];             // FIFO：按领取先后排队的待提交任务对象
 let rushActive = new Map();     // taskId -> Promise，正在提交的任务
 let rushTakeReserved = 0;       // 正在飞行的领取请求数（尚未返回，预约名额，不算"已领取"）
@@ -863,10 +867,10 @@ function rushPendingCount() {
   return Math.max(0, rushQueue.length + rushActive.size + rushRetryPending);
 }
 
-// V11.17 领取闸门：同时在飞的领取请求最多占一半名额，另一半名额始终留给已领取任务并行提交。
-// 否则 takeConcurrency 个线程齐射会把上限全部变成"预约"，队列空、提交侧要等领满一批才启动。
+// V11.19：领取请求同时在飞的上限 = 剩余名额内可同时启动的线程数（不再对领取设任何额外节流）。
+// 约束只剩 pending + taking <= maxPending：抢到即提交，提交释放名额后立刻继续抢。
 function rushTakeLimit() {
-  return Math.max(1, Math.min(rush.takeConcurrency, Math.ceil(rush.maxPending / 2)));
+  return Math.max(1, Math.min(rush.takeConcurrency, rush.maxPending));
 }
 
 function rushShouldStopTaking() {
@@ -920,6 +924,8 @@ export function rushStatus() {
     takeConcurrency: rush.takeConcurrency,
     takeLimit: rushTakeLimit(),
     taking: Math.max(0, rushTakeReserved),
+    takeCalls: rushTakeCalls,
+    takeFails: rushTakeFails,
     submitConcurrency: rush.submitConcurrency,
     pageParallel: rush.pageParallel,
     completed: rush.completed,
@@ -967,14 +973,15 @@ export function rushStart({target = 0, intervalMs = 0, maxPending = RUSH_DEFAULT
   for (const timer of rushRetryTimers) clearTimeout(timer);
   rushRetryTimers.clear();
   rushRetryPending = 0;
-  rushTakeFailStreak = 0;
+  rushTakeCalls = 0;
+  rushTakeFails = 0;
   rushActive = new Map();
   rushTakeReserved = 0;
   // session.tasks 是 unshift 顺序（新领的在前），倒序即为"先领取的在前"，保证 FIFO 提交。
   rushQueue = session.tasks.slice().reverse().filter((t) => !completedTaskIds.has(t.id));
   rush.pending = rushPendingCount();
-  rushLog(`狂抢任务已启动：先领取的任务优先提交，领取 ${takeThreads} 线程，提交并发 ${concurrency} 个` + (rush.pageParallel ? '，多页并发加速' : '')
-    + `，在途上限 ${maxPending} 个（已领取未完成 + 正在领取），领取预约上限 ${rushTakeLimit()} 路，其余名额留给并行提交`
+  rushLog(`狂抢任务已启动：领取 ${takeThreads} 线程全速循环抢单、抢到即派发提交，提交并发 ${concurrency} 个` + (rush.pageParallel ? '，多页并发加速' : '')
+    + `，在途上限 ${maxPending} 个（已领取未完成 + 正在领取，达上限暂停领取、提交腾出名额立刻补位）`
     + (target > 0 ? `，目标完成 ${target} 个` : '，持续运行直到手动停止'));
   void rushLoop();
   return rushStatus();
@@ -1002,42 +1009,44 @@ export function rushStop({roundRobinRetry} = {}) {
   return rushStatus();
 }
 
-// 领取侧 worker：每个线程独立抢任务，共享在途上限与领取预约闸门。发出请求前先预约名额，
-// 返回后预约转为实际入队任务，因此 N 个线程同时抢也不会突破 maxPending，
-// 也不会把上限全部占成"尚未返回的领取请求"而饿死提交侧。
+// 领取侧 worker：每个线程独立全速抢任务，共享在途名额池 pending + taking <= maxPending。
+// 发出请求前先预约一个名额，返回后预约转为已领取任务入队并立即派发提交，因此 N 个线程
+// 同时抢也不会突破 maxPending；只要还有名额就一直循环请求（除了用户设置的上限不设别的刹车）。
 async function rushTakeWorker() {
   while (!rushShouldStopTaking()) {
     const pending = rushPendingCount();
     const reserved = rushTakeReserved;
-    const total = pending + reserved; // 已领取未完成 + 正在领取预约，共享同一个上限池
+    const total = pending + reserved; // 已领取未完成 + 正在领取，共享同一个上限池
     rush.pending = pending;
-    // V11.17：除了上限，还限制同时在飞的领取预约数，保证名额池始终有一半是已领取任务，
-    // 提交侧从第一个任务领到就开始并行，不用等领取把上限占满才启动。
-    if (total >= rush.maxPending || reserved >= rushTakeLimit()) {
-      if (!rush.waiting && total >= rush.maxPending) {
+    // V11.19：唯一暂停条件 = 名额池已满。已领取任务会立刻被提交池并行消费，
+    // 名额一释放 rushNotify 立即唤醒这里继续下一轮抢单。
+    if (total >= rush.maxPending) {
+      if (!rush.waiting) {
         rushLog(`已领取 ${pending} 个 + 正在领取 ${reserved} 个已达在途上限 ${rush.maxPending}，暂停抢任务，等待并行提交消耗后继续`, 'warn');
       }
-      rush.waiting = total >= rush.maxPending;
+      rush.waiting = true;
       await rushWaitEvent(120);
       continue;
     }
     rush.waiting = false;
     rushTakeReserved++; // 预约：本线程即将发出的领取请求占一个名额（尚未算"已领取"）
+    rushTakeCalls++;
+    const reqStart = Date.now();
     let taken;
     try {
       taken = await taskTake({refreshList: false});
     } catch (e) {
       rushReleaseReserved();
+      rushTakeFails++;
       rush.failed++;
       rushLog('抢任务失败：' + (e?.detail || e?.code || e?.message || String(e)), 'err');
-      rushNotify();
-      // V11.16：官方返回空任务时 10 线程 × 300ms 会形成高频空转，把领取通道一起打满。
-      // 连续失败按 300/600/1200/2400/3000ms 退避，任一线程抢到即重置。
-      const backoff = Math.min(3000, 300 * 2 ** Math.min(4, rushTakeFailStreak++));
-      await waitRush(backoff);
+      rushNotify(); // 释放了一个预约名额，唤醒可能正因达上限而等待的线程
+      // V11.19：失败立即重发下一次领取请求，不再指数退避（空任务/瞬时错误也全速重试）。
+      // 只有当这一轮快到没有产生自然节流时才补足到最小间隔，避免纯 CPU 空转。
+      const spent = Date.now() - reqStart;
+      if (spent < RUSH_TAKE_MIN_LOOP_MS) await waitRush(RUSH_TAKE_MIN_LOOP_MS - spent);
       continue;
     }
-    rushTakeFailStreak = 0;
     rushReleaseReserved(); // 预约转成实际入队任务（紧接着入队，同一个同步块内完成）
     // 新领取的任务排到队尾：提交侧永远从队头取"最早领取"的任务。
     const task = session.tasks.find((t) => t.id === taken.task.taskId);

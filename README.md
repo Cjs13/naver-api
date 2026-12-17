@@ -41,8 +41,9 @@ V11.17 补充（任务上限语义与提交全程并行）：此前 `rushTakeRes
 
 V11.18 补充（修复导入账号表格报 `NO_RUNNING_INSTANCE`）：重启 exe 后若实例尚未启动，总控台导入 xlsx 账号表格会失败——因为 `/api/batch/parse` 原本通过 `/api/console/proxy` **转发到一台运行中实例**去解析，而 `consoleProxy` 要求 `running && hasToken` 且能读到 `admin-token.txt`，没有实例就返回 `NO_RUNNING_INSTANCE`。解析 xlsx 是纯本地操作，不依赖实例登录态或官方接口。①`windows/gui-server.mjs` 新增 `localBatchParse()`，复用实例端同一个 `naver-api/src/account-xlsx.mjs` 的 `parseAccountsXlsx()`；`/api/console/proxy` 收到 `POST /api/batch/parse` 时直接本地解析并返回与实例端一致的结构（`accounts`/`total`/`sheet`/`hasOwnerColumn`）和错误码（`EMPTY_FILE`/`INVALID_XLSX`/`NO_ACCOUNTS_FOUND`/`PARSE_FAILED`），响应带 `local:true`。②其余代理操作（一键登录、立即执行定时任务、状态日志、`sync-now`、批量查询导出等）仍要求可用的运行中实例。③前端 `proxy()` 把 `NO_RUNNING_INSTANCE` 等错误码映射为中文提示，避免只显示英文码。现在**不启动任何实例也能导入表格、配置定时任务与查看账号映射**；真正执行登录/查询时再启动实例即可。
 
----
+V11.19 补充（领取全速流水线）：狂抢按"抢单—提交"两条独立流水线运行，领取侧不再做人为节流。①去掉 V11.17 的「预约最多占一半名额」闸门：`takeConcurrency` 个领取线程只要名额池未满（`pending + taking < maxPending`）就同时全速循环请求，`takeLimit` 改为"可同时在飞 = min(领取线程, 在途上限)"。②去掉领取失败的指数退避（原 300/600/1200/2400/3000ms）：空任务 / `TASK_INVALID` / 异常立即重发下一次领取请求，仅当一轮请求快到没有自然节流（<40ms）时补足最小间隔，防止纯 CPU 空转。③抢到任务同步入队并立即 `rushDispatch()` 派发提交，提交池（`submitConcurrency`）与领取循环同时运行；在途名额一释放立即唤醒等待中的领取线程补位。④新增观测字段 `takeCalls`/`takeFails`（累计领取请求数与失败数），实例控制台狂抢面板显示「领取请求累计 N 次（失败 M 次）· 失败立即重试」与流水线说明。实测（mock 领取 60ms 带抖动 / 提交 150ms，10/10/10）：2.5 秒发出 93 次领取请求、完成 83 个任务，10 个领取线程可同时在飞，163 次采样中 111 次领取与提交同时进行。
 
+---
 ## 快速开始
 
 ```bat
