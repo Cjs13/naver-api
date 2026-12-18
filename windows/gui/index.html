@@ -25,6 +25,10 @@ button{font:inherit;cursor:pointer;border:none;border-radius:9px;padding:9px 15p
 .btn{background:var(--brand);color:#fff}.btn:hover{background:var(--brand2)}
 .ghost{background:#eef2fb;color:#2f4a86}.ghost:hover{background:#e2e9fa}
 .danger{background:var(--dangerbg);color:var(--danger)}.danger:hover{background:#fbdada}
+/* V11.9 任务引擎按钮配色：开启=实色、停止=浅红；狂抢与自动循环之间拉开间距 */
+.op-blue{background:var(--brand);color:#fff}.op-blue:hover{background:var(--brand2)}
+.op-green{background:var(--ok);color:#fff}.op-green:hover{background:#0c8a42}
+.op-gap{margin-left:22px}
 .mini{padding:5px 10px;font-size:12px;border-radius:7px}
 .sep{width:1px;align-self:stretch;background:var(--line);margin:0 4px}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -120,18 +124,16 @@ html.modal-open,body.modal-open{overflow:hidden}
       <div class="field"><label>多开数量</label><input type="number" id="mCount" value="1" min="1" max="200"></div>
       <div class="field"><label>实例名前缀</label><input id="mPrefix" value="app" placeholder="app"></div>
       <button class="btn" id="multiBtn">＋ 多开实例</button>
-    </div>
-    <div class="oprow divided">
       <button class="ghost" id="openAllBtn">打开全部控制台</button>
       <button class="ghost" id="startAllBtn">▶ 启动全部</button>
       <button class="ghost" id="stopAllBtn">■ 停止全部</button>
       <button class="danger" id="cleanAllBtn">清除全部数据</button>
     </div>
-    <div class="oprow">
-      <button class="ghost" id="autoStartAllBtn">▶ 开启自动循环</button>
-      <button class="ghost" id="autoStopAllBtn">■ 停止自动循环</button>
-      <button class="ghost" id="rushStartAllBtn">⚡ 开启狂抢任务</button>
-      <button class="ghost" id="rushStopAllBtn">■ 停止狂抢任务</button>
+    <div class="oprow divided">
+      <button class="op-blue" id="autoStartAllBtn">▶ 开启自动循环</button>
+      <button class="danger" id="autoStopAllBtn">■ 停止自动循环</button>
+      <button class="op-green op-gap" id="rushStartAllBtn">⚡ 开启狂抢任务</button>
+      <button class="danger" id="rushStopAllBtn">■ 停止狂抢任务</button>
     </div>
     <div class="oprow">
       <button class="ghost" id="settingsBtn">接口设置</button>
