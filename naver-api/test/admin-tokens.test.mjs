@@ -119,12 +119,16 @@ test('admin token HTTP lifecycle, hashing, revocation and restart persistence', 
       assert.equal((await request('/api/task/login', A, 'POST', {user:'employee-A',pwd:'mock-password'})).status, 200);
       assert.equal((await request('/api/task/status', B)).body.loggedIn, false);
       assert.equal((await request('/api/task/login', B, 'POST', {user:'employee-B',pwd:'mock-password'})).status, 200);
+      assert.equal((await request('/api/task/login-all', A, 'POST', {})).status, 403);
+      assert.equal((await request('/api/task/rush/status', B)).body.timeoutStreak, 0);
+      assert.equal((await request('/api/task/rush/status', A)).body.pauseReason, '');
       const taskA = await request('/api/task/take', A, 'POST');
       assert.equal(taskA.body.task.taskId, 'employee-A-1');
       assert.equal((await request('/api/task/status', B)).body.hasTask, false);
       assert.equal((await request('/api/task/status?adminId='+a.body.id, B)).body.user, 'employee-B');
       assert.equal((await request('/api/task/status', master)).body.loggedIn, false);
       assert.equal((await request('/api/task/auto/start', A, 'POST', {})).status, 409);
+      assert.equal((await request('/api/task/rush/start', A, 'POST', {})).status, 409);
       const date = '2026-12-09';
       assert.equal((await request('/api/task/query?et='+date+'+23:59:59&st='+date+'+00:00:00', A)).body.user, 'employee-A');
       assert.equal((await request('/api/task/query', B, 'POST', {st:date+' 00:00:00',et:date+' 23:59:59'})).body.user, 'employee-B');

@@ -312,6 +312,36 @@ test('task platform full flow', async (t) => {
       } finally { nextTaskMode = 'normal'; }
     });
 
+    await t.test('V11.15 submit pool is separate from the general pool and both are reused', async () => {
+      await task.taskLogin('pool-tester', 'right');
+      await task.taskTake({refreshList: false});
+      const g1 = task.__dispatcherIdentity(), s1 = task.__submitDispatcherIdentity();
+      assert.notEqual(g1, s1, 'large submit bodies must not share the general connection pool');
+      await task.taskSubmitPage(1);
+      assert.equal(task.__dispatcherIdentity(), g1, 'general pool stays cached');
+      assert.equal(task.__submitDispatcherIdentity(), s1, 'submit pool stays cached');
+    });
+
+    await t.test('V11.15 submit stats expose bytes, build time and round-trip timing', async () => {
+      await task.taskLogin('stats-tester', 'right');
+      const before = task.taskSubmitStats();
+      assert.equal(before.timeoutMs, 8000);
+      await task.taskTake({refreshList: false});
+      await task.taskSubmitPage(1);
+      const after = task.taskSubmitStats();
+      assert.equal(after.count, before.count + 1);
+      assert.ok(after.avgBytes > 0, 'uploaded bytes are recorded');
+      assert.ok(after.avgBuildMs >= 0 && after.maxRequestMs >= 0);
+      assert.ok(after.requestMs >= before.requestMs);
+    });
+
+    await t.test('V11.15 engine status exposes submit stats', async () => {
+      const s = task.rushStatus(), a = task.autoStatus();
+      assert.equal(s.submit.timeoutMs, 8000);
+      assert.equal(a.submit.timeoutMs, 8000);
+      assert.equal(s.submit.count, a.submit.count);
+    });
+
     await t.test('auto start requires login', async () => {
       task.taskLogout();
       assert.throws(() => task.autoStart({target: 1}), (e) => e.code === 'TASK_NOT_LOGGED_IN');

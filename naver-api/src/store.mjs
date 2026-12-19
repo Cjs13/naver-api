@@ -1,4 +1,4 @@
-import {mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, chmodSync, copyFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, chmodSync, copyFileSync, unlinkSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
@@ -22,6 +22,12 @@ export const dataRelativeDir = `naver-api/data/${instanceName}`;
 const storeFile = join(dataDir, 'store.json');
 const tokenFile = join(dataDir, 'admin-token.txt');
 
+// 全局共享请求头：放在所有实例共同的上级 dataRoot，跨实例统一；与实例名无关。
+const sharedFile = join(dataRoot, '_shared-session-headers.json');
+// V10 全局共享配置：settings / scheduler / batchSchedule 一次配置、所有实例同步生效。
+// 与共享请求头分开存放，各自单一职责；损坏时回退各实例自己的本地配置。
+const sharedConfigFile = join(dataRoot, '_shared-config.json');
+
 function defaults() {
   return {
     version: 2,
@@ -36,6 +42,23 @@ function defaults() {
       rateLimit: 60,
       maxPages: 20,
       demo: false,
+      scheduler: {
+        enabled: false,
+        startTime: '', // 完整日期时间 YYYY-MM-DDTHH:mm，由 scheduler 默认值填充
+        stopTime: '',
+        target: 0,
+        intervalMs: 0,
+      },
+      batchSchedule: {
+        enabled: false,
+        time: '09:00', // 每天 HH:mm 执行一次批量查询
+        rangeMode: 'today', // today|yesterday|month|last7|custom
+        st: '', // custom 模式下的固定起始时间 YYYY-MM-DD HH:mm:ss
+        et: '',
+        exportPath: '', // 导出目录或 .xlsx 文件路径（运行在本机）
+        accounts: [], // [{user,pwd}]，由 xlsx 导入
+        runner: '', // 仅该实例执行，避免多实例重复导出
+      },
     },
     searches: {},
     logs: [],
@@ -149,3 +172,101 @@ export function publicKeyView(key) {
     createdAt: key.createdAt, revokedAt: key.revokedAt, lastUsedAt: key.lastUsedAt,
   };
 }
+
+// ===== 全局共享请求头（跨实例统一）=====
+// 单个文件放在 dataRoot，所有实例共用。读取即时生效（抓取时每次从磁盘读），
+// 因此任意实例导入后，其它实例无需重启即可用上新请求头。
+export function getSharedHeaders() {
+  try {
+    const obj = JSON.parse(readFileSync(sharedFile, 'utf8'));
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
+  } catch {
+    return null;
+  }
+}
+
+export function hasSharedHeaders() {
+  return getSharedHeaders() !== null;
+}
+
+export function setSharedHeaders(headers) {
+  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) {
+    throw new Error('INVALID_HEADERS');
+  }
+  const clean = {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (typeof v === 'string') clean[k.toLowerCase()] = v;
+  }
+  const tmp = sharedFile + '.tmp';
+  writeFileSync(tmp, JSON.stringify(clean, null, 2), 'utf8');
+  renameSync(tmp, sharedFile);
+  try { chmodSync(sharedFile, 0o600); } catch {}
+  return clean;
+}
+
+export function clearSharedHeaders() {
+  try { unlinkSync(sharedFile); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+}
+
+export const sharedHeadersPath = sharedFile;
+
+// ===== V10 全局共享配置（一次配置，所有实例同步）=====
+// 任意实例写入 dataRoot/_shared-config.json，其它实例在每次读取时即时生效（无需重启）。
+// 仅共享 settings 的可同步字段、scheduler、batchSchedule；API Key / Token / 会话始终各实例独立。
+export function getSharedConfig() {
+  try {
+    const obj = JSON.parse(readFileSync(sharedConfigFile, 'utf8'));
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
+  } catch {
+    return null;
+  }
+}
+
+export function hasSharedConfig() {
+  return getSharedConfig() !== null;
+}
+
+// patch 里显式给出的字段整体替换；未给出的保留原值。sourceInstance 记录最后一次配置的实例。
+export function setSharedConfig(patch = {}) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('INVALID_SHARED_CONFIG');
+  const cur = getSharedConfig() || {};
+  const next = {
+    version: 1,
+    sourceInstance: String(patch.sourceInstance || cur.sourceInstance || instanceName),
+    updatedAt: new Date().toISOString(),
+    settings: patch.settings !== undefined ? {...patch.settings} : (cur.settings ?? null),
+    scheduler: patch.scheduler !== undefined ? {...patch.scheduler} : (cur.scheduler ?? null),
+    batchSchedule: patch.batchSchedule !== undefined ? {...patch.batchSchedule} : (cur.batchSchedule ?? null),
+    // V11.9：多个批量查询定时任务（数组），未传时保留原值，避免被其它字段写入时抹掉。
+    ...(patch.batchSchedules !== undefined
+      ? {batchSchedules: Array.isArray(patch.batchSchedules) ? [...patch.batchSchedules] : []}
+      : (cur.batchSchedules !== undefined ? {batchSchedules: cur.batchSchedules} : {})),
+  };
+  const tmp = sharedConfigFile + '.tmp';
+  writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+  renameSync(tmp, sharedConfigFile);
+  try { chmodSync(sharedConfigFile, 0o600); } catch {}
+  return next;
+}
+
+export function clearSharedConfig() {
+  try { unlinkSync(sharedConfigFile); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+}
+
+// 抓取/限流等实际使用的配置：共享配置存在时以共享值为准，否则用本实例本地值。
+// sessionHeaders 不走这里：它已由 _shared-session-headers.json 独立统一管理。
+export function getEffectiveSettings() {
+  const local = getState().settings || {};
+  const shared = getSharedConfig();
+  return shared && shared.settings && typeof shared.settings === 'object' ? {...local, ...shared.settings} : local;
+}
+
+export function getEffectiveBatchSchedule() {
+  const shared = getSharedConfig();
+  if (shared && shared.batchSchedule && typeof shared.batchSchedule === 'object') {
+    return {...defaults().settings.batchSchedule, ...shared.batchSchedule};
+  }
+  return {...defaults().settings.batchSchedule, ...(getState().settings.batchSchedule || {})};
+}
+
+export const sharedConfigPath = sharedConfigFile;

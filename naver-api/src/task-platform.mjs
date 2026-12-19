@@ -3,7 +3,7 @@ import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
 import {fetch as undiciFetch, Agent, ProxyAgent} from 'undici';
 import {getState, save} from './store.mjs';
-import {digest, PublicError} from './security.mjs';
+import {PublicError, digest} from './security.mjs';
 import {createNaverAdapter, SourceError} from './naver.mjs';
 
 // 仅供测试注入适配器的底层依赖（nativeFactory / tokenFetch），生产为空对象。
@@ -21,99 +21,10 @@ const ENDPOINTS = {
 const TAG = '1.0.0';
 const MAX_PAGE = 3;
 
-// 仅供测试注入分页抓取器；生产为空时使用真实 Naver 适配器。
 let pageFetcher = null;
 export function __setPageFetcher(fn) { pageFetcher = fn; }
-// 仅供测试验证连接池是否复用；返回当前缓存的 dispatcher 实例。
-export function __dispatcherIdentity() { return dispatcher(); }
 
-function fail(code, status = 400, detail) {
-  throw new PublicError(status, code, detail);
-}
-
-function publicTask(task) {
-  if (!task) return null;
-  const deadlineMs = task.dead ? Date.parse(task.dead.replace(' ', 'T')) : null;
-  return {
-    taskId: task.id,
-    link: task.link,
-    pageList: task.pageList,
-    dead: task.dead,
-    take: task.take,
-    begin: task.begin,
-    deadlineMs: Number.isFinite(deadlineMs) ? deadlineMs : null,
-    remainingSeconds: Number.isFinite(deadlineMs) ? Math.max(0, Math.floor((deadlineMs - Date.now()) / 1000)) : null,
-  };
-}
-
-// 连接池复用：同一代理配置下只创建一个 Agent，避免每个请求都重新 TCP+TLS 握手。
-// 代理设置变化时才重建（先关旧池，避免泄漏）。
-let dispatcherCache = null; // {proxy, agent}
-function dispatcher() {
-  const proxy = (getState().settings.proxy || '').trim();
-  if (dispatcherCache && dispatcherCache.proxy === proxy) return dispatcherCache.agent;
-  let agent;
-  if (!proxy) {
-    agent = new Agent({connect: {rejectUnauthorized: true}});
-  } else {
-    let parsed;
-    try { parsed = new URL(proxy); } catch { fail('TASK_INVALID_PROXY'); }
-    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.pathname !== '/' || parsed.search || parsed.hash) {
-      fail('TASK_INVALID_PROXY');
-    }
-    agent = new ProxyAgent({uri: proxy, requestTls: {rejectUnauthorized: true}, proxyTls: {rejectUnauthorized: true}});
-  }
-  if (dispatcherCache?.agent) {
-    try { void dispatcherCache.agent.close(); } catch {}
-  }
-  dispatcherCache = {proxy, agent};
-  return agent;
-}
-
-// 内置 api/search/all 真实 JSON 模板（用户抓包样例）。任务只需把搜索参数替换成
-// 当前 link 的参数即可通过平台校验；平台校验 searchParam.query 匹配 task.link，
-// 不校验 products 商品内容，且 link 直连 Naver 会 418，故用模板 + 参数替换的方式生成 data。
-const TEMPLATE_PATH = join(dirname(fileURLToPath(import.meta.url)), 'task-template.json');
-let templateCache = null;
-function loadTemplate() {
-  if (!templateCache) templateCache = JSON.parse(readFileSync(TEMPLATE_PATH, 'utf8'));
-  return templateCache;
-}
-
-// V7 优化：模板骨架只序列化一次，之后每页仅做占位符替换，避免每页 structuredClone + stringify 整个 648KB 对象。
-const PH = {
-  query: '"@@NAVER_TPL_QUERY@@"',
-  sort: '"@@NAVER_TPL_SORT@@"',
-  page: '"@@NAVER_TPL_PAGE@@"',
-  min: '"@@NAVER_TPL_MIN@@"',
-  max: '"@@NAVER_TPL_MAX@@"',
-  iq: '"@@NAVER_TPL_IQ@@"',
-  eq: '"@@NAVER_TPL_EQ@@"',
-};
-let templateSkeletonCache = null;
-function templateSkeleton() {
-  if (templateSkeletonCache) return templateSkeletonCache;
-  const tpl = structuredClone(loadTemplate());
-  const sp = tpl.searchParam ?? {};
-  sp.query = '@@NAVER_TPL_QUERY@@';
-  sp.origQuery = '@@NAVER_TPL_QUERY@@';
-  sp.adQuery = '@@NAVER_TPL_QUERY@@';
-  sp.sort = '@@NAVER_TPL_SORT@@';
-  sp.pagingIndex = '@@NAVER_TPL_PAGE@@';
-  sp.minPrice = '@@NAVER_TPL_MIN@@';
-  sp.maxPrice = '@@NAVER_TPL_MAX@@';
-  sp.iq = '@@NAVER_TPL_IQ@@';
-  sp.eq = '@@NAVER_TPL_EQ@@';
-  tpl.searchParam = sp;
-  if (tpl.shoppingResult) {
-    tpl.shoppingResult.query = '@@NAVER_TPL_QUERY@@';
-    tpl.shoppingResult.stopwordQuery = '@@NAVER_TPL_QUERY@@';
-  }
-  templateSkeletonCache = JSON.stringify(tpl);
-  return templateSkeletonCache;
-}
-
-export function createTaskPlatform({unwrapped = false} = {}) {
+export function createTaskPlatform({primary = false} = {}) {
   let disposed = false;
   let busy = false;
   let manualTaskOpen = false;
@@ -122,9 +33,6 @@ export function createTaskPlatform({unwrapped = false} = {}) {
     if (disposed) fail('UNAUTHORIZED', 401);
   }
 
-  // 登录态只保存在进程内存中，不写盘：tk 与账号密码都不持久化。
-  let session = {tk: null, user: null, task: null, tasks: [], loggedAt: null, fetchCtx: null};
-  // 新版单独记账；旧 taskSubmissions 保留但不参与查重。
   function submissionKey(taskId) {
     return digest(JSON.stringify([BASE, session.user, taskId]));
   }
@@ -137,6 +45,30 @@ export function createTaskPlatform({unwrapped = false} = {}) {
     if (!manualTaskOpen) return false;
     const record = submissionRecord(session.task?.id);
     return !record?.complete && record?.pending == null;
+  }
+
+  // 登录态只保存在进程内存中，不写盘：tk 与账号密码都不持久化。
+  let session = {tk: null, user: null, task: null, tasks: [], loggedAt: null, fetchCtx: null};
+  // V7：本会话已 task complete 的任务 ID，避免同一任务被重复提交。登录/退出时清空。
+  let completedTaskIds = new Set();
+
+  function fail(code, status = 400, detail) {
+    throw new PublicError(status, code, detail);
+  }
+
+  function publicTask(task) {
+    if (!task) return null;
+    const deadlineMs = task.dead ? Date.parse(task.dead.replace(' ', 'T')) : null;
+    return {
+      taskId: task.id,
+      link: task.link,
+      pageList: task.pageList,
+      dead: task.dead,
+      take: task.take,
+      begin: task.begin,
+      deadlineMs: Number.isFinite(deadlineMs) ? deadlineMs : null,
+      remainingSeconds: Number.isFinite(deadlineMs) ? Math.max(0, Math.floor((deadlineMs - Date.now()) / 1000)) : null,
+    };
   }
 
   function taskStatus() {
@@ -153,26 +85,60 @@ export function createTaskPlatform({unwrapped = false} = {}) {
     };
   }
 
-  async function platformRequest(path, {method = 'GET', token, body, headers: extraHeaders, timeout = 20000} = {}) {
+  // 连接池复用：同一代理配置下只创建一对 Agent，避免每个请求都重新 TCP+TLS 握手。
+  // V11.15：通用池（登录/列表/领取/查询）与提交池分离。提交每页要上传约 390KB，
+  // 与轻量 GET 共用一个 Agent 时大 body 会占住连接队列，把领取一起拖慢。
+  // 代理设置变化时才重建（先关旧池，避免泄漏）。
+  let dispatcherCache = null; // {proxy, agent, submitAgent}
+  function makeAgents(proxy) {
+    if (!proxy) {
+      const opts = {connect: {rejectUnauthorized: true}};
+      return {agent: new Agent(opts), submitAgent: new Agent(opts)};
+    }
+    let parsed;
+    try { parsed = new URL(proxy); } catch { fail('TASK_INVALID_PROXY'); }
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+      fail('TASK_INVALID_PROXY');
+    }
+    const opts = {uri: proxy, requestTls: {rejectUnauthorized: true}, proxyTls: {rejectUnauthorized: true}};
+    return {agent: new ProxyAgent(opts), submitAgent: new ProxyAgent(opts)};
+  }
+  function dispatcher() {
+    const proxy = (getState().settings.proxy || '').trim();
+    if (dispatcherCache && dispatcherCache.proxy === proxy) return dispatcherCache.agent;
+    const {agent, submitAgent} = makeAgents(proxy);
+    if (dispatcherCache) {
+      try { void dispatcherCache.agent.close(); } catch {}
+      try { void dispatcherCache.submitAgent.close(); } catch {}
+    }
+    dispatcherCache = {proxy, agent, submitAgent};
+    return agent;
+  }
+  function submitDispatcher() {
+    dispatcher();
+    return dispatcherCache.submitAgent;
+  }
+
+  async function platformRequest(path, {method = 'GET', token, body, headers: extraHeaders, timeout = 20000, pool = 'default'} = {}) {
     requireActive();
     const headers = {accept: 'application/json', ...(extraHeaders || {})};
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (token) headers.authorization = `Bearer ${token}`;
-    let response;
+    let text;
     try {
-      response = await undiciFetch(BASE + path, {
+      const response = await undiciFetch(BASE + path, {
         method,
+        redirect: path === ENDPOINTS.submit ? 'error' : 'follow',
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
-        dispatcher: dispatcher(),
-        redirect: path === ENDPOINTS.submit ? 'error' : 'follow',
+        dispatcher: pool === 'submit' ? submitDispatcher() : dispatcher(),
         signal: AbortSignal.timeout(timeout),
       });
+      text = await response.text();
     } catch (e) {
       if (e?.name === 'TimeoutError' || e?.name === 'AbortError') fail('TASK_TIMEOUT', 504);
       fail('TASK_NETWORK', 502);
     }
-    const text = await response.text();
     requireActive();
     let envelope;
     try { envelope = JSON.parse(text); } catch { fail('TASK_BAD_RESPONSE', 502); }
@@ -248,9 +214,7 @@ export function createTaskPlatform({unwrapped = false} = {}) {
     return s;
   }
   async function taskQueryStats(st, et) {
-    requireActive();
     if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
-    const user = session.user;
     st = normalizeQueryTime(st);
     et = normalizeQueryTime(et);
     if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(st) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(et)) {
@@ -275,7 +239,6 @@ export function createTaskPlatform({unwrapped = false} = {}) {
       fail('TASK_NETWORK', 502);
     }
     const text = await response.text();
-    requireActive();
     let envelope;
     try { envelope = JSON.parse(text); } catch { fail('TASK_BAD_RESPONSE', 502); }
     const code = String(envelope?.res?.code);
@@ -293,7 +256,7 @@ export function createTaskPlatform({unwrapped = false} = {}) {
     const completed = Math.max(0, Number(out.cc) || 0);
     const rateStr = typeof out.cr === 'string' && out.cr ? out.cr : (total > 0 ? (completed / total * 100).toFixed(2) + '%' : '0.00%');
     return {
-      user: out.un ?? user ?? null,
+      user: out.un ?? session.user ?? null,
       total,
       completed,
       rate: rateStr,
@@ -307,14 +270,19 @@ export function createTaskPlatform({unwrapped = false} = {}) {
     session = {tk: out.tk, user, task: null, tasks: [], loggedAt: new Date().toISOString()};
     manualTaskOpen = false;
     lastQueryAt = 0;
+    completedTaskIds = new Set();
     return {ok: true, user, ul: out.ul ?? null};
   }
 
   function taskLogout() {
     runnerStop = true;
+    rushStopRequested = true;
+    drainAbort = true;
+    rushNotify();
     session = {tk: null, user: null, task: null, tasks: [], loggedAt: null, fetchCtx: null};
     manualTaskOpen = false;
     lastQueryAt = 0;
+    completedTaskIds = new Set();
     return {ok: true};
   }
 
@@ -354,19 +322,54 @@ export function createTaskPlatform({unwrapped = false} = {}) {
     return {task: taken, tasks: publicTasks(), total: session.tasks.length, listError};
   }
 
-  function pageLink(page) {
-    if (!session.task) fail('TASK_NO_TASK', 409);
+  // task 可显式传入（狂抢模式下领取与提交并行，不能依赖全局 session.task）。
+  function pageLink(page, task = session.task) {
+    if (!task) fail('TASK_NO_TASK', 409);
     if (!Number.isInteger(page) || page < 1 || page > MAX_PAGE) fail('TASK_INVALID_PAGE');
-    if (!session.task.pageList.includes(page)) fail('TASK_PAGE_NOT_IN_LIST');
-    const url = new URL(session.task.link);
+    if (!task.pageList.includes(page)) fail('TASK_PAGE_NOT_IN_LIST');
+    const url = new URL(task.link);
     // 页码映射为 identity：page 1→pagingIndex=1、2→2、3→3。
     url.searchParams.set('pagingIndex', String(page));
     return url.toString();
   }
 
+  // 内置 api/search/all 真实 JSON 模板（用户抓包样例）。任务只需把搜索参数替换成
+  // 当前 link 的参数即可通过平台校验；平台校验 searchParam.query 匹配 task.link，
+  // 不校验 products 商品内容，且 link 直连 Naver 会 418，故用模板 + 参数替换的方式生成 data。
+  const TEMPLATE_PATH = join(dirname(fileURLToPath(import.meta.url)), 'task-template.json');
+  let templateCache = null;
+  function loadTemplate() {
+    if (!templateCache) templateCache = JSON.parse(readFileSync(TEMPLATE_PATH, 'utf8'));
+    return templateCache;
+  }
+
+  // V7 优化：模板骨架只序列化一次，之后每页仅做占位符替换，避免每页 structuredClone + stringify 整个 648KB 对象。
+  let templateSkeletonCache = null;
+  function templateSkeleton() {
+    if (templateSkeletonCache) return templateSkeletonCache;
+    const tpl = structuredClone(loadTemplate());
+    const sp = tpl.searchParam ?? {};
+    sp.query = '@@NAVER_TPL_QUERY@@';
+    sp.origQuery = '@@NAVER_TPL_QUERY@@';
+    sp.adQuery = '@@NAVER_TPL_QUERY@@';
+    sp.sort = '@@NAVER_TPL_SORT@@';
+    sp.pagingIndex = '@@NAVER_TPL_PAGE@@';
+    sp.minPrice = '@@NAVER_TPL_MIN@@';
+    sp.maxPrice = '@@NAVER_TPL_MAX@@';
+    sp.iq = '@@NAVER_TPL_IQ@@';
+    sp.eq = '@@NAVER_TPL_EQ@@';
+    tpl.searchParam = sp;
+    if (tpl.shoppingResult) {
+      tpl.shoppingResult.query = '@@NAVER_TPL_QUERY@@';
+      tpl.shoppingResult.stopwordQuery = '@@NAVER_TPL_QUERY@@';
+    }
+    templateSkeletonCache = JSON.stringify(tpl);
+    return templateSkeletonCache;
+  }
+
   // 从任务 link 解析全部搜索参数（query / sort / 价格区间 / iq / eq / pagingIndex）。
-  function taskLinkParams(page) {
-    const url = pageLink(page);
+  function taskLinkParams(page, task = session.task) {
+    const url = pageLink(page, task);
     const p = new URL(url).searchParams;
     return {
       url,
@@ -380,46 +383,84 @@ export function createTaskPlatform({unwrapped = false} = {}) {
     };
   }
 
+  // V11.15：一次扫描替换全部占位符（原来 7 次全量 split/join，每次都要遍历约 390KB）。
+  // 用 replace 回调也天然避免了替换值里再出现占位符文本被二次替换的问题。
+  const TPL_TOKEN_RE = /"@@NAVER_TPL_(QUERY|SORT|PAGE|MIN|MAX|IQ|EQ)@@"/g;
   // 用模板 + 任务参数生成该页 data。返回 JSON 字符串（平台要求 data 为字符串）。
-  // 占位符替换顺序：先替换短字段，最后替换 query，避免 query 内容里若含占位符文本被误替换。
   function buildDataFromTemplate(params) {
-    let out = templateSkeleton();
-    const sub = (token, value) => { out = out.split(token).join(JSON.stringify(value)); };
-    sub(PH.sort, params.sort);
-    sub(PH.page, params.pagingIndex);
-    sub(PH.min, params.minPrice);
-    sub(PH.max, params.maxPrice);
-    sub(PH.iq, params.iq ?? []);
-    sub(PH.eq, params.eq ?? []);
-    sub(PH.query, params.query);
-    return out;
+    const values = {
+      QUERY: params.query,
+      SORT: params.sort,
+      PAGE: params.pagingIndex,
+      MIN: params.minPrice,
+      MAX: params.maxPrice,
+      IQ: params.iq ?? [],
+      EQ: params.eq ?? [],
+    };
+    return templateSkeleton().replace(TPL_TOKEN_RE, (_m, key) => JSON.stringify(values[key]));
   }
 
-  async function taskFetchPage(page) {
-    if (!session.task) fail('TASK_NO_TASK', 409);
-    const params = taskLinkParams(page);
+  async function taskFetchPage(page, task = session.task) {
+    if (!task) fail('TASK_NO_TASK', 409);
+    const params = taskLinkParams(page, task);
     if (!params.query) fail('TASK_NO_QUERY', 409);
-    // 测试注入的抓取器优先；生产走内置模板 + 参数替换。
-    const data = pageFetcher
-      ? await pageFetcher({query: params.query, page, ctx: session.fetchCtx, params})
-      : buildDataFromTemplate(params);
-    try { JSON.parse(data); } catch { fail('TASK_FETCH_BAD_JSON', 502); }
-    return {page, url: params.url, data};
+    // 测试注入的抓取器优先，其返回值仍需校验 JSON 合法性。
+    if (pageFetcher) {
+      const data = await pageFetcher({query: params.query, page, ctx: session.fetchCtx, params});
+      try { JSON.parse(data); } catch { fail('TASK_FETCH_BAD_JSON', 502); }
+      return {page, url: params.url, data};
+    }
+    // V11.15：内置模板骨架是本地常量、已在 templateSkeleton() 中序列化过，
+    // 每页再 JSON.parse 一遍纯属浪费（约 1.8ms 同步阻塞）。
+    return {page, url: params.url, data: buildDataFromTemplate(params)};
   }
 
-  async function taskSubmitPage(page, dataOverride) {
+  // ===== 提交链路观测（V11.15）=====
+  // 提交慢时区分三段：本地构造（模板替换）、上传字节数、官方接口往返耗时。
+  const SUBMIT_TIMEOUT_MS = 8000; // V11.16：官方排队时 12s 会白占提交名额 12 秒，缩到 8s 快速失败并重试
+  let submitMetrics = {
+    count: 0, bytes: 0, buildMs: 0, requestMs: 0,
+    lastRequestMs: 0, maxRequestMs: 0, timeouts: 0, failures: 0,
+    retried: 0, discarded: 0,
+  };
+  function taskSubmitStats() {
+    const m = submitMetrics;
+    return {
+      ...m,
+      avgRequestMs: m.count ? m.requestMs / m.count : 0,
+      avgBuildMs: m.count ? m.buildMs / m.count : 0,
+      avgBytes: m.count ? m.bytes / m.count : 0,
+      timeoutMs: SUBMIT_TIMEOUT_MS,
+    };
+  }
+  function recordSubmit(buildMs, bytes, requestMs, err) {
+    const m = submitMetrics;
+    m.count++;
+    m.buildMs += buildMs;
+    m.bytes += bytes;
+    m.requestMs += requestMs;
+    m.lastRequestMs = requestMs;
+    m.maxRequestMs = Math.max(m.maxRequestMs, requestMs);
+    if (err) {
+      m.failures++;
+      if (err?.code === 'TASK_TIMEOUT') m.timeouts++;
+    }
+  }
+
+  async function taskSubmitPage(page, dataOverride, task = session.task) {
     if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
-    if (!session.task) fail('TASK_NO_TASK', 409);
+    if (!task) fail('TASK_NO_TASK', 409);
+    const buildStart = performance.now();
     let data = dataOverride;
     if (data === undefined || data === null) {
-      const fetched = await taskFetchPage(page);
+      const fetched = await taskFetchPage(page, task);
       data = fetched.data;
     }
     // res.link 的 pagingIndex 必须跟随 page：page=1 用原始 link，page=2/3 把 link 的 pagingIndex 改成对应页。
     const payload = {
       res: {
-        taskId: session.task.id,
-        link: pageLink(page),
+        taskId: task.id,
+        link: pageLink(page, task),
         page,
         source: 'api',
         data: typeof data === 'string' ? data : JSON.stringify(data),
@@ -427,35 +468,47 @@ export function createTaskPlatform({unwrapped = false} = {}) {
       tag: TAG,
     };
     requireActive();
-    const key = submissionKey(payload.res.taskId);
+    const key = submissionKey(task.id);
     const ledger = getState().taskSubmissionLedger;
     const prior = ledger[key] ?? {pages: [], complete: false, pending: null};
     if (prior.complete) fail('TASK_ALREADY_SUBMITTED', 409);
     if (prior.pending != null) fail('TASK_SUBMISSION_UNCERTAIN', 409);
     if (prior.pages.includes(page)) fail('TASK_PAGE_ALREADY_SUBMITTED', 409);
-
-    // 发出前落盘；超时、进程中断或未知回执都保留 pending，不能重发。
-    const pending = ledger[key] = {...prior, pending: page};
-    save();
-    const out = await platformRequest(ENDPOINTS.submit, {method: 'POST', token: session.tk, body: payload});
-    const desc = typeof out.desc === 'string' ? out.desc : '';
-    const pageComplete = desc.includes('page complete');
-    const taskComplete = desc.includes('task complete');
-    if (!pageComplete && !taskComplete) fail('TASK_SUBMISSION_UNCERTAIN', 409);
-    ledger[key] = {pages: [...prior.pages, page], complete: taskComplete, pending: null};
-    try {
+    // 手动和普通自动模式保持 ww 的持久化防重；狂抢及收尾由独立并发队列调度。
+    const guarded = !rush.running && !drainState.active;
+    if (guarded) {
+      ledger[key] = {...prior, pending: page};
       save();
-    } catch (error) {
-      ledger[key] = pending;
-      throw error;
+    }
+    const bytes = Buffer.byteLength(payload.res.data);
+    const buildMs = performance.now() - buildStart;
+    const reqStart = performance.now();
+    let out;
+    try {
+      out = await platformRequest(ENDPOINTS.submit, {
+        method: 'POST', token: session.tk, body: payload,
+        pool: 'submit', timeout: SUBMIT_TIMEOUT_MS,
+      });
+    } catch (e) {
+      recordSubmit(buildMs, bytes, performance.now() - reqStart, e);
+      throw e;
+    }
+    recordSubmit(buildMs, bytes, performance.now() - reqStart, null);
+    const desc = typeof out.desc === 'string' ? out.desc : '';
+    if (guarded) {
+      const complete = desc.includes('task complete');
+      if (!complete && !desc.includes('page complete')) fail('TASK_SUBMISSION_UNCERTAIN', 409);
+      const pending = ledger[key];
+      ledger[key] = {pages: [...prior.pages, page], complete, pending: null};
+      try { save(); } catch (error) { ledger[key] = pending; throw error; }
     }
     return {
       page,
       result: out.result ?? null,
       desc,
       id: out.id ?? null,
-      pageComplete,
-      taskComplete,
+      pageComplete: desc.includes('page complete'),
+      taskComplete: desc.includes('task complete'),
     };
   }
 
@@ -464,48 +517,177 @@ export function createTaskPlatform({unwrapped = false} = {}) {
     if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
     const list = session.tasks.slice();
     if (!list.length) fail('TASK_LIST_EMPTY', 409);
-    const previous = session.task;
+    // 不再临时改写全局 session.task：狂抢模式下领取循环与提交循环并行，改写会串任务。
     const results = [];
-    try {
-      for (const task of list) {
-        if (typeof shouldStop === 'function' && shouldStop()) break;
-        const base = {taskId: task?.id ?? null, pageList: task?.pageList?.slice() ?? [], pages: [], taskComplete: false};
-        if (!task?.id || !task?.link || !base.pageList.length) {
-          results.push({...base, error: 'TASK_INVALID'});
-          continue;
-        }
-        const record = submissionRecord(task.id);
-        if (record?.complete) {
-          results.push({...base, skipped: true});
-          continue;
-        }
-        session.task = task;
-        session.fetchCtx = null;
-        try {
-          for (const page of base.pageList) {
-            if (typeof shouldStop === 'function' && shouldStop()) break;
-            if (record?.pages.includes(page)) continue;
-            const r = await taskSubmitPage(page);
-            base.pages.push(r);
-            if (r.taskComplete) { base.taskComplete = true; break; }
-            if (!r.pageComplete) break;
-          }
-        } catch (e) {
-          base.error = e?.detail || e?.code || e?.message || String(e);
-        }
-        results.push(base);
-        if (base.taskComplete) {
-          if (typeof onTaskComplete === 'function') onTaskComplete(base, results);
-        }
+    for (const task of list) {
+      if (typeof shouldStop === 'function' && shouldStop()) break;
+      const base = {taskId: task?.id ?? null, pageList: task?.pageList?.slice() ?? [], pages: [], taskComplete: false};
+      if (!task?.id || !task?.link || !base.pageList.length) {
+        results.push({...base, error: 'TASK_INVALID'});
+        continue;
       }
-    } finally {
-      session.task = previous;
+      // V7：本会话已 task complete 的任务直接跳过，避免重复提交浪费请求。
+      const record = submissionRecord(task.id);
+      if (record?.complete || completedTaskIds.has(task.id)) {
+        results.push({...base, skipped: true});
+        continue;
+      }
+      try {
+        for (const page of base.pageList) {
+          if (record?.pages.includes(page)) continue;
+          if (typeof shouldStop === 'function' && shouldStop()) break;
+          const r = await taskSubmitPage(page, undefined, task);
+          base.pages.push(r);
+          if (r.taskComplete) { base.taskComplete = true; break; }
+          if (!r.pageComplete) break;
+        }
+      } catch (e) {
+        base.error = e?.detail || e?.code || e?.message || String(e);
+      }
+      results.push(base);
+      if (base.taskComplete) {
+        completedTaskIds.add(task.id);
+        if (typeof onTaskComplete === 'function') onTaskComplete(base, results);
+      }
     }
     return {
       total: list.length,
       completed: results.filter((r) => r.taskComplete).length,
       results,
     };
+  }
+
+  // ===== 停止收尾 drain 引擎（V11.11）=====
+  // 收到停止指令后：不再领取新任务，把任务表里已领取的任务按「领取时间早优先」逐个提交；
+  // 单个任务最多连续重试 3 次，仍失败就转去提交下一个任务；一轮跑完若还有失败任务且
+  // 「轮循重试」开启，则回来开始下一轮轮循。只有官方任务表清零（0 个未提交）才允许整体停止。
+  const DRAIN_MAX_ATTEMPTS = 3;
+  const DRAIN_MAX_ROUNDS = 200;   // 轮循保护，避免极端情况下无限循环
+  const DRAIN_ROUND_GAP_MS = 400; // 每轮轮循之间的短暂间隔，避免高频打接口
+  let drainRoundRobin = true;
+  let drainAbort = false;
+  let drainDone = null;           // 当前 drain 循环的完成句柄，供引擎主循环等待
+  let drainReady = null;          // 收尾前需要等待的在途提交（停止时已在提交的任务先跑完，避免重复提交）
+  let drainState = {
+    active: false, engine: '', remaining: 0, round: 0, attempts: 0,
+    completed: 0, failed: 0, roundRobinRetry: true,
+    startedAt: null, finishedAt: null, logs: [],
+  };
+
+  function drainStatus() {
+    return {...drainState, roundRobinRetry: drainRoundRobin, logs: drainState.logs.slice()};
+  }
+  function setDrainRoundRobin(value) {
+    drainRoundRobin = Boolean(value);
+    drainState.roundRobinRetry = drainRoundRobin;
+    if (drainState.active) {
+      drainNote(drainRoundRobin
+        ? '已开启轮循重试：失败任务会在没有其它任务后回来继续提交'
+        : '已取消轮循重试：本轮结束后放弃剩余失败任务并结束停止', 'warn');
+    }
+    return drainStatus();
+  }
+  function drainNote(msg, type = '') {
+    drainState.logs.unshift({time: new Date().toLocaleTimeString('zh-CN', {hour12: false}), msg, type});
+    if (drainState.logs.length > 120) drainState.logs.pop();
+    if (drainState.engine === 'rush') rushLog(msg, type); else runnerLog(msg, type);
+  }
+  // 按领取时间从早到晚排序：优先用官方 take 时间，缺失时按 session.tasks 的 unshift 顺序倒推。
+  function drainOrder(all) {
+    const idx = new Map(all.map((t, i) => [t.id, i]));
+    return (a, b) => {
+      const ta = a.take || '', tb = b.take || '';
+      if (ta && tb && ta !== tb) return ta < tb ? -1 : 1;
+      return (idx.get(b.id) ?? 0) - (idx.get(a.id) ?? 0); // 后插入的 index 大 = 更早领取
+    };
+  }
+  // 一次尝试：逐页提交，收到 task complete 视为成功；某页未 page complete 视为本次失败（下次从第一页重来）。
+  async function drainSubmitTask(task) {
+    for (const page of (task.pageList || [])) {
+      if (submissionRecord(task.id)?.pages.includes(page)) continue;
+      const r = await taskSubmitPage(page, undefined, task);
+      if (r.taskComplete) return true;
+      if (!r.pageComplete) return false;
+    }
+    return false;
+  }
+  function drainPendingList() {
+    return session.tasks.filter(t => !completedTaskIds.has(t.id) && !submissionRecord(t.id)?.complete);
+  }
+  function startDrain(engine, ready) {
+    if (drainState.active) return drainDone;
+    drainReady = typeof ready === 'function' ? ready() : (ready || null);
+    drainAbort = false;
+    drainState = {
+      active: true, engine, remaining: drainPendingList().length, round: 0, attempts: 0,
+      completed: 0, failed: 0, roundRobinRetry: drainRoundRobin,
+      startedAt: new Date().toISOString(), finishedAt: null, logs: [],
+    };
+    drainDone = drainPendingTasks().finally(() => {
+      drainState.active = false;
+      drainState.finishedAt = new Date().toISOString();
+      drainDone = null;
+    });
+    return drainDone;
+  }
+  async function drainPendingTasks() {
+    try {
+      // 停止瞬间已在提交的任务先跑完，再以官方任务表为准收尾，避免与引擎重复提交同一任务。
+      if (drainReady) {
+        try { await drainReady; } catch {}
+        drainReady = null;
+      }
+      let round = 0;
+      while (!drainAbort && session.tk && round < DRAIN_MAX_ROUNDS) {
+        round++;
+        drainState.round = round;
+        // 以官方任务表为准：停止后不再领取，只把表里剩余的任务提交完。
+        try { await taskList(); }
+        catch (e) { drainNote('任务表刷新失败：' + (e?.code || e?.message || String(e)), 'err'); }
+        const all = session.tasks.slice();
+        const ordered = drainPendingList().sort(drainOrder(all));
+        drainState.remaining = ordered.length;
+        if (!ordered.length) { drainNote('任务表已清零（0 个未提交任务），停止完成', 'ok'); break; }
+        drainNote(`停止收尾第 ${round} 轮：任务表还有 ${ordered.length} 个未提交任务，按领取时间从早到晚提交`, 'warn');
+        for (const t of ordered) {
+          if (drainAbort || !session.tk) break;
+          let ok = false;
+          for (let attempt = 1; attempt <= DRAIN_MAX_ATTEMPTS; attempt++) {
+            if (drainAbort || !session.tk) break;
+            drainState.attempts++;
+            try { ok = await drainSubmitTask(t); }
+            catch (e) { drainNote(`任务 ${t.id} 第 ${attempt}/${DRAIN_MAX_ATTEMPTS} 次提交异常：${e?.detail || e?.code || e?.message || String(e)}`, 'err'); }
+            if (ok) break;
+            drainNote(`任务 ${t.id} 第 ${attempt}/${DRAIN_MAX_ATTEMPTS} 次提交未完成`, 'err');
+          }
+          if (ok) {
+            completedTaskIds.add(t.id);
+            drainState.completed++;
+            drainNote(`任务 ${t.id} 提交完成（收尾累计 ${drainState.completed} 个）`, 'ok');
+          } else {
+            drainState.failed++;
+            drainNote(`任务 ${t.id} 连续 ${DRAIN_MAX_ATTEMPTS} 次提交失败，转去提交下一个任务`, 'err');
+          }
+          drainState.remaining = Math.max(0, drainState.remaining - 1);
+        }
+        if (drainAbort) break;
+        // 一轮结束重新拉表确认：任务表为 0 才能整体停止。
+        try { await taskList(); } catch {}
+        const left = drainPendingList();
+        drainState.remaining = left.length;
+        if (!left.length) { drainNote('任务表已清零（0 个未提交任务），停止完成', 'ok'); break; }
+        if (!drainRoundRobin) {
+          drainNote(`已取消轮循重试，放弃剩余 ${left.length} 个未提交任务并结束停止`, 'warn');
+          break;
+        }
+        drainNote(`本轮结束，任务表仍有 ${left.length} 个未提交任务，开始第 ${round + 1} 轮轮循重试`, 'warn');
+        await new Promise((r) => setTimeout(r, DRAIN_ROUND_GAP_MS));
+      }
+    } catch (e) {
+      drainNote('停止收尾异常：' + (e?.message || String(e)), 'err');
+    } finally {
+      drainNote(`停止收尾结束（共 ${drainState.round} 轮轮循，成功 ${drainState.completed} 个，失败尝试 ${drainState.failed} 次）`, '');
+    }
   }
 
   // ---- 自动循环引擎 ----
@@ -539,6 +721,8 @@ export function createTaskPlatform({unwrapped = false} = {}) {
       startedAt: runner.startedAt,
       finishedAt: runner.finishedAt,
       logs: runner.logs.slice(),
+      drain: drainStatus(),
+      submit: taskSubmitStats(),
     };
   }
 
@@ -554,8 +738,11 @@ export function createTaskPlatform({unwrapped = false} = {}) {
   }
 
   function autoStart({target = 0, intervalMs = 0} = {}) {
+    if (busy) fail('TASK_MANUAL_BUSY', 409);
+    requireNoManualTask();
     if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
     if (runner.running) fail('TASK_AUTO_RUNNING', 409);
+    if (rush.running) fail('TASK_RUSH_RUNNING', 409);
     if (!Number.isInteger(target) || target < 0 || target > 100000) fail('TASK_AUTO_INVALID_TARGET');
     if (!Number.isInteger(intervalMs) || intervalMs < 0 || intervalMs > 600000) fail('TASK_AUTO_INVALID_INTERVAL');
     runner = {
@@ -563,15 +750,25 @@ export function createTaskPlatform({unwrapped = false} = {}) {
       current: null, logs: [], startedAt: new Date().toISOString(), finishedAt: null,
     };
     runnerStop = false;
+    drainAbort = true; // 新一轮自动循环开始，终止可能残留的停止收尾
     runnerLog('自动循环已启动' + (target > 0 ? '，目标 ' + target + ' 个任务' : '，持续循环直到手动停止'));
     void autoLoop();
     return autoStatus();
   }
 
-  function autoStop() {
-    if (!runner.running) return autoStatus();
+  // V11.11：停止指令同时开启「停止收尾 drain」——不再领取，任务表清零才真正停止。
+  function autoStop({roundRobinRetry} = {}) {
+    if (roundRobinRetry !== undefined) setDrainRoundRobin(roundRobinRetry);
+    if (!runner.running) {
+      // 引擎已停但任务表还有已领取任务：也要提示并收尾提交完。
+      if (session.tk && !rush.running && drainPendingList().length) startDrain('auto');
+      return autoStatus();
+    }
     runnerStop = true;
-    runnerLog('收到停止指令，当前任务结束后退出', 'warn');
+    // V11.11：停止指令只阻止「继续领取」；剩余任务交给「停止收尾 drain」按领取时间早优先提交，
+    // 单任务重试 3 次、轮循重试，直到官方任务表清零才真正停止。
+    runnerLog('收到停止指令：不再领取新任务，剩余任务按领取时间早优先收尾提交', 'warn');
+    if (primary) startDrain('auto');
     return autoStatus();
   }
 
@@ -584,21 +781,19 @@ export function createTaskPlatform({unwrapped = false} = {}) {
       }
       while (!runnerStop && runner.running) {
         if (runner.target > 0 && runner.completed >= runner.target) break;
+        if (runnerStop) break; // 停止后剩余任务统一交给 drain
         try {
           // 列表里还有未完成任务就直接提交，不再重复拉取；耗尽时才刷新。
-          const pending = session.tasks.some((t) => {
-            const record = submissionRecord(t.id);
-            return !record?.complete && record?.pending == null;
-          });
-          if (!pending) {
+          const pending = session.tasks.filter((t) => !completedTaskIds.has(t.id));
+          if (!pending.length) {
             try { await taskList(); }
             catch (e) { runnerLog('任务列表刷新失败：' + (e?.code || e?.message || String(e)), 'err'); }
           }
-          if (runnerStop) break;
           const taken = await taskTake({refreshList: false});
           runnerLog('领取任务 ' + taken.task.taskId + '，待提交 ' + taken.total + ' 个');
           const all = await taskSubmitAll({
-            shouldStop: () => runnerStop || !runner.running || (runner.target > 0 && runner.completed >= runner.target),
+            // V11.11：停止后当前批次立即收手，剩余任务交给 drain 按早优先 + 重试规则收尾。
+            shouldStop: () => runnerStop || (runner.target > 0 && runner.completed >= runner.target),
             onTaskComplete: (r) => {
               runner.completed++;
               runnerLog('任务 ' + r.taskId + ' 完成，累计 ' + runner.completed + ' 个', 'ok');
@@ -630,15 +825,533 @@ export function createTaskPlatform({unwrapped = false} = {}) {
         }
       }
     } finally {
+      // V11.11：停止后必须等收尾 drain 把任务表清零，才允许整体停止。
+      if (runnerStop && drainDone) await drainDone;
       runner.running = false;
       runner.finishedAt = new Date().toISOString();
       runnerLog(runnerStop ? '自动循环已停止' : '自动循环结束（已达成目标）', runnerStop ? 'warn' : 'ok');
     }
   }
 
+  // ===== 狂抢任务引擎（领取与提交并行；提交按"先领取先提交"FIFO，并可并发提交）=====
+  // 领取循环全速持续抢单：只要「已领取未完成 + 正在领取」没占满 maxPending，takeConcurrency 个线程
+  // 就一直循环请求，抢到任务立刻入队并马上派发提交；提交侧是独立并发池，两边同时运行（流水线）。
+  // V11.8：领取侧改为可配置线程数的 worker 池（takeConcurrency），并用 rushTakeReserved
+  // 预约在途名额，保证多线程同时抢任务也不会突破 maxPending 上限。
+  // V11.17：区分「已领取未完成」（pending）与「正在领取预约」（taking），两者共享 maxPending。
+  // V11.19：去掉 V11.17 的「预约只能占一半名额」闸门与领取失败的指数退避——领取接口全速循环请求，
+  // 唯一刹车是用户在途上限；上限达满即暂停，任一提交完成释放名额立即补位，继续下一轮抢单。
+  // 状态只在进程内存，服务重启即清空。
+  const RUSH_DEFAULT_MAX_PENDING = 10;
+  const RUSH_DEFAULT_TAKE_CONCURRENCY = 1;
+  let rush = {
+    running: false,
+    target: 0,          // 目标完成数，0 表示一直运行
+    intervalMs: 0,      // 每次抢任务之间的间隔
+    maxPending: RUSH_DEFAULT_MAX_PENDING,
+    takeConcurrency: RUSH_DEFAULT_TAKE_CONCURRENCY, // 同时抢任务的领取线程数
+    submitConcurrency: RUSH_DEFAULT_MAX_PENDING, // 同时提交的任务数（可与在途上限独立配置）
+    pageParallel: true, // 同一任务的多个页面并发提交（加速）
+    completed: 0,
+    failed: 0,
+    taken: 0,
+    pending: 0,
+    submitting: [],
+    queue: [],          // 提交队列（FIFO，仅展示前若干个）
+    waiting: false,
+    current: null,
+    logs: [],
+    startedAt: null,
+    finishedAt: null,
+  };
+  // V11.16：提交失败不再永久放弃，改为有界重试回队头（老任务优先于新抢的），
+  // 避免官方偶发超时后任务永远挂在任务表里、越堆越多。
+  const RUSH_TIMEOUT_LIMIT = 3;
+  const RUSH_MAX_SUBMIT_RETRIES = 3;
+  const RUSH_RETRY_GAP_MS = 300;
+  // V11.19：领取失败不再指数退避（空任务/瞬时错误立刻重发下一次），仅当一轮请求快到没有产生
+  // 自然节流时补足到这个最小间隔，防止纯 CPU 空转把事件循环打满。
+  const RUSH_TAKE_MIN_LOOP_MS = 40;
+  let rushStopRequested = false;
+  let rushTakeDone = false;
+  let rushTaking;
+  let rushDiscarded = new Set(); // 重试次数用尽、本轮放弃的任务 ID
+  let rushRetry = new Map();     // taskId -> 已重试次数
+  let rushRetryTimers = new Set(); // 待回队的重试定时器，停止时统一取消
+  let rushRetryPending = 0;      // 已领取、正等待退避回队的重试任务数（仍占在途名额）
+  let rushTakeCalls = 0;         // 狂抢启动以来发出的领取请求总数（观测"全速循环"是否真的在跑）
+  let rushTakeFails = 0;         // 其中失败（空任务 / 官方异常）的次数
+  let rushQueue = [];             // FIFO：按领取先后排队的待提交任务对象
+  let rushActive = new Map();     // taskId -> Promise，正在提交的任务
+  let rushTakeReserved = 0;       // 正在飞行的领取请求数（尚未返回，预约名额，不算"已领取"）
+  let rushWaiters = new Set();    // 事件唤醒：新任务入队 / 提交完成 / 停止时立即唤醒所有等待中的循环
+
+  function rushLog(msg, type = '') {
+    rush.logs.unshift({time: new Date().toLocaleTimeString('zh-CN', {hour12: false}), msg, type});
+    if (rush.logs.length > 300) rush.logs.pop();
+  }
+
+  // 抢到新任务、任务提交完成、收到停止指令时唤醒两侧循环，把调度延迟从 100ms 轮询降到 0。
+  function rushNotify() {
+    if (!rushWaiters.size) return;
+    const ws = [...rushWaiters];
+    rushWaiters.clear();
+    for (const w of ws) w();
+  }
+
+  // 可被立即唤醒的等待；带兜底超时，防止极端情况永久挂起。
+  function rushWaitEvent(ms = 250) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; clearTimeout(timer); rushWaiters.delete(finish); resolve(); } };
+      const timer = setTimeout(finish, ms);
+      rushWaiters.add(finish);
+    });
+  }
+
+  // V11.14：领取预约名额统一用非负递减，停止时清零后飞行中的 worker 才不会把它减成 -1。
+  function rushReleaseReserved() {
+    rushTakeReserved = Math.max(0, rushTakeReserved - 1);
+  }
+
+  // V11.17：在途任务只统计"已经领取到、尚未提交完成"的任务（排队 + 正在提交 + 等待回队重试）。
+  // 尚未返回的领取请求由 taking 单独表示，不算已领取；两者共享 maxPending 名额池：
+  // pending + taking <= maxPending，达到上限即暂停领取，等待并行提交消耗掉再继续。
+  function rushPendingCount() {
+    return Math.max(0, rushQueue.length + rushActive.size + rushRetryPending);
+  }
+
+  // V11.19：领取请求同时在飞的上限 = 剩余名额内可同时启动的线程数（不再对领取设任何额外节流）。
+  // 约束只剩 pending + taking <= maxPending：抢到即提交，提交释放名额后立刻继续抢。
+  function rushTakeLimit() {
+    return Math.max(1, Math.min(rush.takeConcurrency, rush.maxPending));
+  }
+
+  function rushShouldStopTaking() {
+    return rushStopRequested || !rush.running || (rush.target > 0 && rush.completed >= rush.target);
+  }
+
+  function waitRush(ms) {
+    return new Promise((resolve) => {
+      const start = Date.now();
+      const step = () => {
+        if (!rush.running || Date.now() - start >= ms) { resolve(); return; }
+        setTimeout(step, Math.min(100, ms - (Date.now() - start)));
+      };
+      step();
+    });
+  }
+
+  // V11.16：提交失败/未完成时按次数退避重试，重试任务插到队头（先领先提交），
+  // 用尽次数才真正放弃。定时器不阻塞事件循环，停止时由 rushStop 统一取消。
+  // 暂停只拦截新领取，不清空已领取任务，也不取消在途请求。
+  function pauseTaking(reason) {
+    if (rush.pauseReason === reason) return;
+    rush.pauseReason = reason;
+    rushLog('暂停领取：' + reason, 'warn');
+  }
+
+  function rushFailTask(task, reason, timedOut = false) {
+    if (rushStopRequested) return;
+    rush.timeoutStreak = timedOut ? rush.timeoutStreak + 1 : 0;
+    if (timedOut && !rushDiscarded.size) {
+      if (rush.timeoutStreak === RUSH_TIMEOUT_LIMIT) {
+        pauseTaking('连续 3 次提交超时，保持暂停直到已领任务全部确认');
+      } else if (!rush.pauseReason) {
+        pauseTaking('提交超时，等待已领任务全部确认');
+      }
+    }
+    const n = (rushRetry.get(task.id) || 0) + 1;
+    rush.failed++;
+    if (n <= RUSH_MAX_SUBMIT_RETRIES && rush.running && !rushStopRequested) {
+      rushRetry.set(task.id, n);
+      submitMetrics.retried++;
+      rushLog(`任务 ${task.id} ${reason}，${n}/${RUSH_MAX_SUBMIT_RETRIES} 次重试排队（优先提交）`, 'warn');
+      // 等待回队期间任务仍是"已领取未完成"，继续占在途名额，避免领取侧误判有空位而超领。
+      rushRetryPending++;
+      const timer = setTimeout(() => {
+        rushRetryTimers.delete(timer);
+        rushRetryPending = Math.max(0, rushRetryPending - 1);
+        if (!rush.running || rushStopRequested || completedTaskIds.has(task.id)) { rushNotify(); return; }
+        if (!rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.unshift(task);
+        rushDispatch();
+        rushNotify();
+      }, RUSH_RETRY_GAP_MS * n);
+      rushRetryTimers.add(timer);
+    } else {
+      rushRetry.delete(task.id);
+      rushDiscarded.add(task.id);
+      pauseTaking('重试耗尽仍未确认，请停止收尾并核对平台任务表');
+      submitMetrics.discarded++;
+      rushLog(`任务 ${task.id} ${reason}，已重试 ${RUSH_MAX_SUBMIT_RETRIES} 次仍失败，保留为待核对任务`, 'err');
+    }
+  }
+
+  function rushStatus() {
+    return {
+      running: rush.running,
+      target: rush.target,
+      intervalMs: rush.intervalMs,
+      maxPending: rush.maxPending,
+      takeConcurrency: rush.takeConcurrency,
+      takeLimit: rushTakeLimit(),
+      taking: Math.max(0, rushTakeReserved),
+      takeCalls: rushTakeCalls,
+      takeFails: rushTakeFails,
+      submitConcurrency: rush.submitConcurrency,
+      pageParallel: rush.pageParallel,
+      completed: rush.completed,
+      failed: rush.failed,
+      taken: rush.taken,
+      pending: rushPendingCount() + (rush.running && !rushStopRequested ? rushDiscarded.size : 0),
+      pauseReason: rush.running && !rushStopRequested ? rush.pauseReason : '',
+      timeoutStreak: rush.timeoutStreak || 0,
+      submitting: rush.submitting.slice(),
+      queue: rushQueue.slice(0, 20).map((t) => t.id),
+      queued: rushQueue.length,
+      retrying: rushRetryPending,
+      discarded: rushDiscarded.size,
+      waiting: rush.waiting,
+      current: rush.current,
+      startedAt: rush.startedAt,
+      finishedAt: rush.finishedAt,
+      logs: rush.logs.slice(),
+      drain: drainStatus(),
+      submit: taskSubmitStats(),
+    };
+  }
+
+  function rushStart({target = 0, intervalMs = 0, maxPending = RUSH_DEFAULT_MAX_PENDING, takeConcurrency = 0, submitConcurrency = 0, pageParallel = true} = {}) {
+    if (busy) fail('TASK_MANUAL_BUSY', 409);
+    requireNoManualTask();
+    if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
+    if (runner.running) fail('TASK_AUTO_RUNNING', 409);
+    if (rush.running) fail('TASK_RUSH_RUNNING', 409);
+    if (!Number.isInteger(target) || target < 0 || target > 100000) fail('TASK_AUTO_INVALID_TARGET');
+    if (!Number.isInteger(intervalMs) || intervalMs < 0 || intervalMs > 600000) fail('TASK_AUTO_INVALID_INTERVAL');
+    if (!Number.isInteger(maxPending) || maxPending < 1 || maxPending > 20) fail('TASK_RUSH_INVALID_MAX_PENDING');
+    if (!Number.isInteger(takeConcurrency) || takeConcurrency < 0 || takeConcurrency > 20) fail('TASK_RUSH_INVALID_TAKE_CONCURRENCY');
+    if (!Number.isInteger(submitConcurrency) || submitConcurrency < 0 || submitConcurrency > 20) fail('TASK_RUSH_INVALID_SUBMIT_CONCURRENCY');
+    const takeThreads = takeConcurrency || RUSH_DEFAULT_TAKE_CONCURRENCY; // 0 / 未传 = 单线程领取（保持旧行为）
+    const concurrency = submitConcurrency || maxPending; // 0 / 未传 = 与在途上限一致
+    rush = {
+      running: true, target, intervalMs, maxPending, takeConcurrency: takeThreads,
+      timeoutStreak: 0, pauseReason: '',
+      submitConcurrency: concurrency, pageParallel: Boolean(pageParallel),
+      completed: 0, failed: 0, taken: 0, pending: 0,
+      submitting: [], queue: [], waiting: false, current: null, logs: [],
+      startedAt: new Date().toISOString(), finishedAt: null,
+    };
+    rushStopRequested = false;
+    rushTakeDone = false;
+    drainAbort = true; // 新一轮狂抢开始，终止可能残留的停止收尾
+    rushDiscarded = new Set();
+    rushRetry = new Map();
+    for (const timer of rushRetryTimers) clearTimeout(timer);
+    rushRetryTimers.clear();
+    rushRetryPending = 0;
+    rushTakeCalls = 0;
+    rushTakeFails = 0;
+    rushActive = new Map();
+    rushTakeReserved = 0;
+    // session.tasks 是 unshift 顺序（新领的在前），倒序即为"先领取的在前"，保证 FIFO 提交。
+    rushQueue = drainPendingList().reverse();
+    if (rushQueue.length) pauseTaking('优先处理已有任务');
+    rush.pending = rushPendingCount();
+    rushLog(`狂抢任务已启动：领取 ${takeThreads} 线程全速循环抢单、抢到即派发提交，提交并发 ${concurrency} 个` + (rush.pageParallel ? '，多页并发加速' : '')
+      + `，在途上限 ${maxPending} 个（已领取未完成 + 正在领取，达上限暂停领取、提交腾出名额立刻补位）`
+      + (target > 0 ? `，目标完成 ${target} 个` : '，持续运行直到手动停止'));
+    void rushLoop();
+    return rushStatus();
+  }
+
+  function rushStop({roundRobinRetry} = {}) {
+    if (roundRobinRetry !== undefined) setDrainRoundRobin(roundRobinRetry);
+    if (!rush.running) {
+      // 引擎已停但任务表还有已领取任务：也要提示并收尾提交完。
+      if (session.tk && !runner.running && drainPendingList().length) startDrain('rush');
+      return rushStatus();
+    }
+    rushStopRequested = true;
+    // V11.11：停止后不再领取、也不再派发新的提交任务；剩余任务统一交给「停止收尾 drain」。
+    // V11.16：取消待回队的重试定时器，避免停止后又有任务插回提交队列。
+    for (const timer of rushRetryTimers) clearTimeout(timer);
+    rushRetryTimers.clear();
+    rushRetryPending = 0; // 待回队任务交由 drain 收尾，不再占狂抢在途名额
+    rushQueue = [];
+    rushTakeReserved = 0;
+    rushLog('收到停止指令：不再领取新任务，剩余任务按领取时间早优先收尾提交', 'warn');
+    // 已在提交的并发任务先跑完，drain 再以官方任务表为准收尾，避免重复提交。
+    startDrain('rush', () => Promise.allSettled([rushTaking, ...rushActive.values()]));
+    rushNotify();
+    return rushStatus();
+  }
+
+  // 领取侧 worker：每个线程独立全速抢任务，共享在途名额池 pending + taking <= maxPending。
+  // 发出请求前先预约一个名额，返回后预约转为已领取任务入队并立即派发提交，因此 N 个线程
+  // 同时抢也不会突破 maxPending；保护暂停期间不发起新请求。
+  async function rushTakeWorker() {
+    while (!rushShouldStopTaking()) {
+      const pending = rushPendingCount();
+      const reserved = rushTakeReserved;
+      const total = pending + reserved; // 已领取未完成 + 正在领取，共享同一个上限池
+      rush.pending = pending;
+      if (rush.pauseReason) {
+        if (total || rushDiscarded.size) {
+          rush.waiting = true;
+          await rushWaitEvent(500);
+          continue;
+        }
+        rush.pauseReason = '';
+        rush.timeoutStreak = 0;
+        rushLog('已领任务全部确认，恢复领取', 'ok');
+      }
+      if (total >= rush.maxPending) {
+        if (!rush.waiting) {
+          rushLog(`已领取 ${pending} 个 + 正在领取 ${reserved} 个已达在途上限 ${rush.maxPending}，暂停抢任务，等待并行提交消耗后继续`, 'warn');
+        }
+        rush.waiting = true;
+        await rushWaitEvent(120);
+        continue;
+      }
+      rush.waiting = false;
+      rushTakeReserved++; // 预约：本线程即将发出的领取请求占一个名额（尚未算"已领取"）
+      rushTakeCalls++;
+      const reqStart = Date.now();
+      let taken;
+      try {
+        taken = await taskTake({refreshList: false});
+      } catch (e) {
+        rushReleaseReserved();
+        rushTakeFails++;
+        rush.failed++;
+        rushLog('抢任务失败：' + (e?.detail || e?.code || e?.message || String(e)), 'err');
+        rushNotify(); // 释放了一个预约名额，唤醒可能正因达上限而等待的线程
+        // V11.19：失败立即重发下一次领取请求，不再指数退避（空任务/瞬时错误也全速重试）。
+        // 只有当这一轮快到没有产生自然节流时才补足到最小间隔，避免纯 CPU 空转。
+        const spent = Date.now() - reqStart;
+        if (spent < RUSH_TAKE_MIN_LOOP_MS) await waitRush(RUSH_TAKE_MIN_LOOP_MS - spent);
+        continue;
+      }
+      rushReleaseReserved(); // 预约转成实际入队任务（紧接着入队，同一个同步块内完成）
+      // 新领取的任务排到队尾：提交侧永远从队头取"最早领取"的任务。
+      const task = session.tasks.find((t) => t.id === taken.task.taskId);
+      if (!rushStopRequested && !task) {
+        rushDiscarded.add(taken.task.taskId);
+        pauseTaking('已领取任务未入队，请停止收尾并核对平台任务表');
+      }
+      if (!rushStopRequested && task && !completedTaskIds.has(task.id) && !rushDiscarded.has(task.id) && !rushRetry.has(task.id) && !rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.push(task);
+      rush.taken++;
+      rush.pending = rushPendingCount();
+      rushLog(`抢到任务 ${taken.task.taskId}（累计领取 ${rush.taken}，已领取未完成 ${rush.pending}/${rush.maxPending}，正在领取 ${rushTakeReserved}，排队第 ${rushQueue.length} 位提交）`);
+      rushDispatch();
+      rushNotify();
+      if (rush.intervalMs > 0 && !rushShouldStopTaking()) await waitRush(rush.intervalMs);
+    }
+  }
+
+  // 领取侧主循环：按 takeConcurrency 启动 N 个领取线程，全部结束后才允许提交侧收尾。
+  async function rushTakeLoop() {
+    try {
+      const workers = Math.max(1, rush.takeConcurrency);
+      await Promise.all(Array.from({length: workers}, () => rushTakeWorker()));
+    } finally {
+      rushTakeDone = true;
+      rushLog(`领取循环结束（${rush.takeConcurrency} 线程），等待在途任务全部提交完成`, rushStopRequested ? 'warn' : '');
+      rushNotify();
+    }
+  }
+
+  // 单个任务提交（显式传 task，不依赖全局 session.task，可与其他任务并发）。
+  // 加速模式：同一任务的多个页面一次性并发提交（按页序发起），一个任务的耗时从 N×RTT 降到 ~1×RTT。
+  async function rushSubmitOne(task) {
+    const out = {taskId: task.id, pageList: task.pageList.slice(), pages: [], taskComplete: false};
+    try {
+      if (rush.pageParallel && out.pageList.length > 1) {
+        // V11.16：同步 map 保证请求按 page 1→2→3 先后发出；任一页 task complete 立即收工，
+        // 不再用 allSettled 等最慢/超时的那一页（原来一个 8s 超时页会把整个任务拖满 8s，
+        // 白占 submitConcurrency 名额）。剩余请求在后台自然结束，不产生未处理拒绝。
+        const settled = out.pageList.map((page) => taskSubmitPage(page, undefined, task).then(
+          (r) => ({ok: true, r}),
+          (e) => ({ok: false, e}),
+        ));
+        let done = false;
+        let firstError = null;
+        await new Promise((resolve) => {
+          let left = settled.length;
+          for (const p of settled) {
+            p.then((x) => {
+              if (done) return;
+              if (x.ok) {
+                out.pages.push(x.r);
+                if (x.r.taskComplete) { done = true; resolve(); return; }
+              } else if (!firstError || x.e?.code === 'TASK_TIMEOUT') firstError = x.e;
+              if (--left === 0) { done = true; resolve(); }
+            });
+          }
+        });
+        out.taskComplete = out.pages.some((r) => r.taskComplete);
+        // 只要有一页 task complete 就算完成；否则任一页异常都视为该任务提交失败。
+        if (!out.taskComplete && firstError) throw firstError;
+      } else {
+        for (const page of out.pageList) {
+          if (!rush.running) break;
+          const r = await taskSubmitPage(page, undefined, task);
+          out.pages.push(r);
+          if (r.taskComplete) { out.taskComplete = true; break; }
+          if (!r.pageComplete) break;
+        }
+      }
+      if (out.taskComplete) {
+        completedTaskIds.add(task.id);
+        rushRetry.delete(task.id);
+        rush.timeoutStreak = 0;
+        rush.completed++;
+        rushLog(`任务 ${task.id} 提交完成，累计完成 ${rush.completed} 个`, 'ok');
+      } else {
+        rushFailTask(task, '未提交完成');
+      }
+    } catch (e) {
+      rushFailTask(task, '提交异常：' + (e?.detail || e?.code || e?.message || String(e)), e?.code === 'TASK_TIMEOUT');
+    } finally {
+      rush.pending = rushPendingCount();
+    }
+    return out;
+  }
+
+  // 提交调度：严格 FIFO 从队头取任务，填满 submitConcurrency 个 worker；
+  // 任一任务完成立即补位并唤醒领取侧，彻底去掉原来每轮 100ms 的轮询空转。
+  function rushDispatch() {
+    // 停止后不再派发新提交，剩余任务由 drain 独占收尾。
+    if (!rush.running || rushStopRequested) return;
+    while (rush.running && rushActive.size < rush.submitConcurrency) {
+      const idx = rushQueue.findIndex((t) => !completedTaskIds.has(t.id) && !rushDiscarded.has(t.id) && !rushActive.has(t.id));
+      if (idx < 0) break;
+      const [task] = rushQueue.splice(idx, 1);
+      const p = rushSubmitOne(task).finally(() => {
+        rushActive.delete(task.id);
+        rush.submitting = [...rushActive.keys()];
+        rush.current = rushActive.size ? {taskId: rush.submitting[0], pages: []} : null;
+        rushDispatch(); // 名额一释放就补上下一个（仍是队头最早的任务）
+        rushNotify();   // 名额一释放就允许继续抢
+      });
+      rushActive.set(task.id, p);
+    }
+    rush.submitting = [...rushActive.keys()];
+    rush.current = rushActive.size ? {taskId: rush.submitting[0], pages: []} : null;
+    rush.queue = rushQueue.slice(0, 20).map((t) => t.id);
+    rush.pending = rushPendingCount();
+  }
+
+  // 提交侧主循环：只负责等待事件与判定收尾，实际调度全部由 rushDispatch 事件驱动。
+  async function rushSubmitLoop() {
+    try {
+      rushDispatch();
+      while (rush.running) {
+        // V11.11：收到停止指令后，只等已在途的提交跑完，剩余任务交给 drain。
+        if (rushStopRequested ? rushActive.size === 0
+          : (rushTakeDone && rushPendingCount() === 0)) break;
+        await rushWaitEvent(250); // 兜底心跳；正常路径全部由 rushNotify 立即唤醒
+        rushDispatch();
+      }
+    } finally {
+      // 退出前把已启动的提交任务跑完，避免留下"抢到但没提交"的任务。
+      if (rushActive.size) await Promise.allSettled([...rushActive.values()]);
+      rush.submitting = [];
+      rush.current = null;
+      rush.queue = [];
+    }
+  }
+
+  async function rushLoop() {
+    try {
+      rushTaking = rushTakeLoop();
+      await Promise.all([rushTaking, rushSubmitLoop()]);
+    } catch (e) {
+      rushLog('狂抢任务异常：' + (e?.message || String(e)), 'err');
+    } finally {
+      // V11.11：停止后必须等收尾 drain 把任务表清零，才允许整体停止。
+      if (rushStopRequested && drainDone) await drainDone;
+      rush.running = false;
+      rush.waiting = false;
+      rush.pending = rushPendingCount();
+      rush.finishedAt = new Date().toISOString();
+      rushNotify();
+      rushLog(rushStopRequested ? '狂抢任务已停止' : '狂抢任务结束（已达成目标）', rushStopRequested ? 'warn' : 'ok');
+    }
+  }
+
+  // ===== 批量账号统计查询（导入 xlsx，逐账号登录 + 查询已完成数）=====
+  // 与单账号 taskQueryStats 隔离：使用「局部 tk」，不读写全局 session，也不占用全局 lastQueryAt 限流。
+  // 每个账号：先 POST 登录拿 tk，再用该 tk 请求官方统计接口；单个账号失败不影响其它账号。
+  async function batchAccountQuery(user, pwd, st, et) {
+    if (typeof user !== 'string' || !user.trim()) fail('TASK_INVALID_USER', 400);
+    if (typeof pwd !== 'string' || !pwd) fail('TASK_INVALID_PWD', 400);
+    // 登录拿 tk（platformRequest 不触碰 session），与官方登录端点同款。
+    const loginOut = await platformRequest(ENDPOINTS.login, {method: 'POST', body: {user: user.trim(), pwd}});
+    const tk = loginOut?.tk;
+    if (typeof tk !== 'string' || !tk) fail('TASK_NO_TOKEN', 502);
+    const stats = await queryStatsByToken(tk, st, et);
+    return {
+      user: user.trim(),
+      pwd,
+      platformUser: stats.user,
+      total: stats.total,
+      completed: stats.completed,
+      rate: stats.rate,
+      st: stats.st,
+      et: stats.et,
+    };
+  }
+
+  // 用指定 tk 请求统计接口；逻辑与 taskQueryStats 一致，但不依赖全局 session / 全局限流计时。
+  async function queryStatsByToken(tk, st, et) {
+    st = normalizeQueryTime(st);
+    et = normalizeQueryTime(et);
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(st) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(et)) {
+      fail('TASK_QUERY_INVALID_TIME', 400);
+    }
+    if (st > et) fail('TASK_QUERY_TIME_ORDER', 400);
+    const qs = 'et=' + et.replace(/ /g, '+') + '&st=' + st.replace(/ /g, '+');
+    let response;
+    try {
+      response = await undiciFetch(BASE + ENDPOINTS.query + '?' + qs, {
+        headers: {
+          accept: 'application/json', authorization: `Bearer ${tk}`,
+          referer: 'https://nlz.hauishbsjdc.com/me',
+          'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+        },
+        dispatcher: dispatcher(),
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch (e) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') fail('TASK_TIMEOUT', 504);
+      fail('TASK_NETWORK', 502);
+    }
+    const text = await response.text();
+    let envelope;
+    try { envelope = JSON.parse(text); } catch { fail('TASK_BAD_RESPONSE', 502); }
+    const code = String(envelope?.res?.code);
+    if (code !== '200') {
+      const desc = envelope?.res?.desc;
+      if (code === '300' && typeof desc === 'string' && /频繁|frequent|fast/i.test(desc)) {
+        fail('TASK_QUERY_TOO_FAST', 429, desc);
+      }
+      const c = typeof desc === 'string' && desc
+        ? desc.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60).toUpperCase() : 'TASK_REJECTED';
+      fail(c || 'TASK_REJECTED', 400, typeof desc === 'string' && desc ? desc : undefined);
+    }
+    const out = envelope.output ?? {};
+    const total = Math.max(0, Number(out.tc) || 0);
+    const completed = Math.max(0, Number(out.cc) || 0);
+    const rateStr = typeof out.cr === 'string' && out.cr ? out.cr : (total > 0 ? (completed / total * 100).toFixed(2) + '%' : '0.00%');
+    return {user: out.un ?? null, total, completed, rate: rateStr, st, et};
+  }
+
   function manual(fn) {
     return async (...args) => {
       requireActive();
+      if (rush.running || drainState.active) fail('TASK_RUSH_RUNNING', 409);
       if (runner.running) fail('TASK_AUTO_RUNNING', 409);
       if (busy) fail('TASK_MANUAL_BUSY', 409);
       busy = true;
@@ -656,9 +1369,12 @@ export function createTaskPlatform({unwrapped = false} = {}) {
     if (manualTaskPending()) fail('TASK_MANUAL_TASK_ACTIVE', 409);
   }
 
-  if (unwrapped) return {taskStatus, publicTasks, taskList, taskQueryStats, taskLogin, taskLogout, taskTake, pageLink, taskFetchPage, taskSubmitPage, taskSubmitAll, autoStatus, autoStart, autoStop};
-  return {
-    taskStatus, publicTasks, pageLink, taskQueryStats, autoStatus, autoStop,
+  const engine = {
+    taskStatus, publicTasks, taskList, taskQueryStats, taskLogin, taskLogout, taskTake, pageLink, taskFetchPage, taskSubmitStats, taskSubmitPage, taskSubmitAll, drainStatus, setDrainRoundRobin, autoStatus, autoStart, autoStop, rushStatus, rushStart, rushStop, batchAccountQuery,
+    __dispatcherIdentity: dispatcher, __submitDispatcherIdentity: submitDispatcher,
+  };
+  const guarded = {
+    ...engine,
     taskLogin: manual((...args) => { requireNoManualTask(); return taskLogin(...args); }),
     taskLogout: manual(taskLogout),
     taskList: manual(taskList),
@@ -675,17 +1391,17 @@ export function createTaskPlatform({unwrapped = false} = {}) {
       return result;
     }),
     taskSubmitAll: manual(() => taskSubmitAll({shouldStop: () => disposed})),
-    autoStart(options) {
-      requireActive();
-      if (busy) fail('TASK_MANUAL_BUSY', 409);
-      requireNoManualTask();
-      return autoStart(options);
-    },
     dispose() {
       disposed = true;
       taskLogout();
     },
   };
+  return primary ? {engine, guarded} : guarded;
 }
 
-export const {taskStatus, publicTasks, taskList, taskQueryStats, taskLogin, taskLogout, taskTake, pageLink, taskFetchPage, taskSubmitPage, taskSubmitAll, autoStatus, autoStart, autoStop} = createTaskPlatform({unwrapped: true});
+const primaryPlatform = createTaskPlatform({primary: true});
+export const primaryTasks = primaryPlatform.guarded;
+export const {
+  taskStatus, publicTasks, taskList, taskQueryStats, taskLogin, taskLogout, taskTake, pageLink, taskFetchPage, taskSubmitStats, taskSubmitPage, taskSubmitAll, drainStatus, setDrainRoundRobin, autoStatus, autoStart, autoStop, rushStatus, rushStart, rushStop, batchAccountQuery,
+  __dispatcherIdentity, __submitDispatcherIdentity,
+} = primaryPlatform.engine;

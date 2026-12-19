@@ -1,0 +1,1092 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Naver API 总控台</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--line:#e5e9f0;--txt:#1f2733;--muted:#7b8798;--brand:#2f6bff;--brand2:#1e4fd6;--ok:#12a150;--okbg:#e7f8ef;--stop:#8a94a6;--stopbg:#eef1f5;--danger:#e03131;--dangerbg:#fdecec;--warn:#e8912d;--shadow:0 1px 3px rgba(20,40,80,.06),0 8px 24px rgba(20,40,80,.05)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 "Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:20;background:linear-gradient(100deg,#2f6bff,#1e4fd6);color:#fff;padding:13px 22px;display:flex;align-items:center;gap:14px;box-shadow:0 4px 14px rgba(30,79,214,.25)}
+header .logo{width:36px;height:36px;border-radius:9px;object-fit:contain;background:#fff;flex:none}
+header h1{font-size:17px;margin:0;font-weight:700;letter-spacing:.3px}
+header .sub{font-size:12px;opacity:.85;margin-left:2px}
+header .spacer{flex:1}
+.chip{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.22);padding:5px 11px;border-radius:999px;font-size:12px;white-space:nowrap}
+.wrap{max-width:1240px;margin:20px auto 60px;padding:0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:18px 20px;margin-bottom:18px}
+.card h2{font-size:15px;margin:0 0 14px;display:flex;align-items:center;gap:8px}
+.card h2 .dot{width:8px;height:8px;border-radius:50%;background:var(--brand)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.field{display:flex;flex-direction:column;gap:5px}
+.field label{font-size:12px;color:var(--muted)}
+input,select{height:38px;border:1px solid var(--line);border-radius:9px;padding:0 11px;font:inherit;background:#fff;color:var(--txt);outline:none;min-width:120px}
+input:focus,select:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(47,107,255,.12)}
+input[type=number]{width:120px}
+input[readonly]{background:#f1f4f9;color:var(--muted);cursor:not-allowed}
+input[readonly]:focus{border-color:var(--line);box-shadow:none}
+button{font:inherit;cursor:pointer;border:none;border-radius:9px;padding:9px 15px;font-weight:600;transition:.15s;white-space:nowrap}
+.btn{background:var(--brand);color:#fff}.btn:hover{background:var(--brand2)}
+.ghost{background:#eef2fb;color:#2f4a86}.ghost:hover{background:#e2e9fa}
+.danger{background:var(--dangerbg);color:var(--danger)}.danger:hover{background:#fbdada}
+/* V11.9 任务引擎按钮配色：开启=实色、停止=浅红；狂抢与自动循环之间拉开间距 */
+.op-blue{background:var(--brand);color:#fff}.op-blue:hover{background:var(--brand2)}
+.op-green{background:var(--ok);color:#fff}.op-green:hover{background:#0c8a42}
+.op-gap{margin-left:22px}
+.mini{padding:5px 10px;font-size:12px;border-radius:7px}
+.sep{width:1px;align-self:stretch;background:var(--line);margin:0 4px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:11px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:12px;color:var(--muted);font-weight:600;background:#fafbfd}
+tr:last-child td{border-bottom:none}
+tbody tr:hover{background:#fafcff}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.badge.run{background:var(--okbg);color:var(--ok)}.badge.stop{background:var(--stopbg);color:var(--stop)}
+.badge .pulse{width:6px;height:6px;border-radius:50%;background:currentColor}
+.mono{font-family:Consolas,"Courier New",monospace;font-size:12px;color:#48546a}
+.op{display:flex;gap:6px;flex-wrap:wrap}
+.empty{padding:34px;text-align:center;color:var(--muted)}
+.empty b{display:block;font-size:15px;color:var(--txt);margin-bottom:5px}
+#log{font-family:Consolas,"Courier New",monospace;font-size:12px;background:#0e1726;color:#cfe0ff;border-radius:10px;padding:12px 14px;height:150px;overflow:auto;white-space:pre-wrap;line-height:1.55}
+#log .t{color:#6b86b3}#log .e{color:#ff8f8f}#log .s{color:#7ee2a8}
+.muted{color:var(--muted);font-size:12px}
+.mask{position:fixed;inset:0;background:rgba(15,25,45,.45);display:none;align-items:center;justify-content:center;z-index:50}
+.mask.show{display:flex}
+/* V11.13：弹窗打开时禁止背景页面滚动，关闭弹窗后恢复 */
+html.modal-open,body.modal-open{overflow:hidden}
+/* 确认框与退出确认必须始终盖在功能弹窗（同为基础 .mask）之上 */
+#mask{z-index:80}
+#exitMask{z-index:85}
+#rushMask{z-index:55}
+.rgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:4px 0 18px}
+.chkline{display:flex;align-items:center;gap:7px;font-size:13px;grid-column:1/-1;cursor:pointer;user-select:none}
+.chkline input{width:auto;min-width:0;height:auto}
+.modal{background:#fff;border-radius:14px;padding:24px;max-width:430px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.modal h3{margin:0 0 10px;font-size:17px}
+.modal p{margin:0 0 18px;color:#586273;line-height:1.6}
+.modal .row{justify-content:flex-end}
+.toast{position:fixed;right:22px;bottom:22px;z-index:95;display:flex;flex-direction:column;gap:8px}
+.toast div{background:#1f2733;color:#fff;padding:11px 16px;border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.2);font-size:13px;max-width:360px}
+.toast div.err{background:#b42525}.toast div.ok{background:#0d8a48}
+.head-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.auto{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer;user-select:none}
+.auto input{width:auto;height:auto}
+.filterbar{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:14px;padding-bottom:14px;border-bottom:1px dashed var(--line)}
+.filterbar .spacer{flex:1}
+.filterbar input,.filterbar select{height:34px}
+.pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.pager .pinfo{margin-right:auto;color:var(--muted);font-size:12px}
+.pager button{padding:5px 11px;font-size:12px;border-radius:7px}
+.pager .pg{background:#eef2fb;color:#2f4a86}
+.pager .pg.active{background:var(--brand);color:#fff}
+.pager .pg:disabled{opacity:.45;cursor:not-allowed}
+.pager .pnum{min-width:66px;width:66px;height:32px;padding:0 8px}
+/* V11.9 快速操作分行 + 弹窗 */
+.oprow{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+.oprow:last-child{margin-bottom:0}
+.oprow.divided{border-top:1px dashed var(--line);padding-top:12px}
+.panel{background:#fff;border-radius:14px;width:min(960px,94%);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.28)}
+.panel h3{margin:0;padding:16px 22px;border-bottom:1px solid var(--line);font-size:16px;display:flex;align-items:center;justify-content:space-between}
+.panel .pbody{padding:18px 22px;overflow:auto;flex:1}
+.panel .pfoot{padding:12px 22px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:10px}
+.panel .close{background:transparent;color:var(--muted);font-size:22px;padding:0 6px;line-height:1}
+.psec{border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
+.psec h4{margin:0 0 10px;font-size:14px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.pbody textarea{width:100%;border:1px solid var(--line);border-radius:9px;padding:10px;font:13px/1.5 Consolas,"Courier New",monospace;resize:vertical;outline:none;color:var(--txt)}
+.pbody textarea:focus{border-color:var(--brand)}
+.pbody .tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
+.pbody .tag.ok{background:var(--okbg);color:var(--ok)}
+.pbody .tag.warn{background:#fff4e5;color:#b76a12}
+.pbody .tag.err{background:var(--dangerbg);color:var(--danger)}
+.pbody .note{background:#f6f8fd;border:1px solid var(--line);border-radius:9px;padding:10px 12px;font-size:12px;color:#586273;line-height:1.6;margin:10px 0}
+.pbody table{font-size:12px}
+.pbody th,.pbody td{padding:8px}
+.pbody pre{background:#f6f8fd;border:1px solid var(--line);border-radius:9px;padding:10px;max-height:200px;overflow:auto;font-size:12px;white-space:pre-wrap;word-break:break-all}
+.pbody .pager{margin-top:12px}
+.pbody .chk{display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer;user-select:none}
+.pbody .chk input{width:auto;height:auto;min-width:0}
+.pbody .hint{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6}
+.pbody .split{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:720px){.wrap{padding:0 12px}.card{padding:14px}th,td{padding:8px 6px;font-size:12px}.pbody .split{grid-template-columns:1fr}}
+</style></head>
+<body>
+<header>
+  <img class="logo" src="__LOGO__" alt="Naver API">
+  <div><h1>Naver API 总控台 <span class="sub" id="ver"></span></h1></div>
+  <div class="spacer"></div>
+  <div class="chip" id="sumChip">加载中...</div>
+  <button class="ghost mini" id="refreshBtn" title="刷新实例状态">↻ 刷新</button>
+  <button class="danger mini" id="exitBtn" title="关闭总控台服务">退出</button>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <h2><span class="dot"></span>快速操作</h2>
+    <div class="oprow">
+      <div class="field"><label>起始端口（固定）</label><input type="number" id="mPort" value="18081" min="1" max="65535" readonly title="起始端口固定为 18081，不可编辑"></div>
+      <div class="field"><label>多开数量</label><input type="number" id="mCount" value="1" min="1" max="200"></div>
+      <div class="field"><label>实例名前缀</label><input id="mPrefix" value="app" placeholder="app"></div>
+      <button class="btn" id="multiBtn">＋ 多开实例</button>
+      <button class="ghost" id="openAllBtn">打开全部控制台</button>
+      <button class="ghost" id="startAllBtn">▶ 启动全部</button>
+      <button class="ghost" id="stopAllBtn">■ 停止全部</button>
+      <button class="danger" id="cleanAllBtn">清除全部数据</button>
+    </div>
+    <div class="oprow divided">
+      <button class="op-blue" id="autoStartAllBtn">▶ 开启自动循环</button>
+      <button class="danger" id="autoStopAllBtn">■ 停止自动循环</button>
+      <button class="op-green op-gap" id="rushStartAllBtn">⚡ 开启狂抢任务</button>
+      <button class="danger" id="rushStopAllBtn">■ 停止狂抢任务</button>
+    </div>
+    <div class="oprow">
+      <button class="ghost" id="settingsBtn">接口设置</button>
+      <button class="ghost" id="schedulerBtn">定时任务</button>
+      <button class="ghost" id="syncBtn">账号同步登录</button>
+      <button class="ghost" id="batchSchedBtn">批量查询定时任务</button>
+      <button class="ghost" id="batchQueryBtn">批量查询</button>
+    </div>
+    <div class="muted" style="margin-top:10px">多开会自动分配空闲端口与实例名；控制台需使用个人 Token 登录。「开启/停止自动循环」与「开启/停止狂抢任务」对所有运行中实例一键生效；点「停止」后<b>不再领取新任务，剩余任务按领取时间早优先收尾提交，任务表清零才真正停止</b>。各设置按钮打开对应弹窗，配置写入共享后对所有实例（含以后新建的）统一生效。</div>
+  </div>
+
+  <div class="card">
+    <div class="head-row">
+      <h2 style="margin:0"><span class="dot" style="background:var(--ok)"></span>实例列表</h2>
+      <label class="auto"><input type="checkbox" id="autoRefresh" checked> 每 3 秒自动刷新状态</label>
+    </div>
+    <div class="filterbar">
+      <div class="field"><label>实例名称</label><input id="fName" placeholder="搜索实例名称…" style="min-width:190px"></div>
+      <div class="field"><label>状态</label><select id="fStatus"><option value="all">全部状态</option><option value="running">运行中</option><option value="stopped">已停止</option></select></div>
+      <div class="field"><label>每页显示</label><select id="fPageSize"><option value="10">10 条</option><option value="20">20 条</option><option value="50">50 条</option><option value="100">100 条</option></select></div>
+      <div class="field"><label>排序</label><select id="fSort"><option value="asc">升序 1 → N</option><option value="desc">降序 N → 1</option></select></div>
+      <button class="ghost mini" id="fReset" title="清空搜索与状态筛选">重置筛选</button>
+      <div class="spacer"></div>
+      <div class="muted" id="fCount"></div>
+    </div>
+    <div id="tableBox"><div class="empty">加载实例中...</div></div>
+    <div id="pagerBox"></div>
+  </div>
+
+  <div class="card">
+    <h2><span class="dot" style="background:var(--muted)"></span>操作日志 <span class="muted" style="font-weight:400">（本机记录，最近操作结果）</span></h2>
+    <div id="log"></div>
+  </div>
+</div>
+
+<div class="mask" id="mask"><div class="modal">
+  <h3 id="mTitle">确认操作</h3>
+  <p id="mMessage"></p>
+  <div class="row"><button class="ghost" id="mCancel">取消</button><button class="danger" id="mOk">确认</button></div>
+</div></div>
+<!-- 退出确认：需要先停止全部实例才能关闭程序 -->
+<div class="mask" id="exitMask"><div class="modal">
+  <h3>关闭总控台</h3>
+  <p id="exitMsg"></p>
+  <div class="row"><button class="ghost" id="exitCancel">取消</button><button class="danger" id="exitOk">一键关闭全部实例</button></div>
+</div></div>
+<!-- 狂抢任务启动参数：对所有运行中实例生效 -->
+<div class="mask" id="rushMask"><div class="modal" style="max-width:540px">
+  <h3>开启狂抢任务</h3>
+  <p>对所有<b>运行中</b>的实例开启狂抢任务；先领取的任务优先提交（FIFO），在途任务达到上限后暂停领取，等待提交完成释放名额。各实例需先在任务平台登录。</p>
+  <div class="rgrid">
+    <div class="field"><label>在途上限（1~20）</label><input id="rmMaxPending" type="number" min="1" max="20" value="10"></div>
+    <div class="field"><label>领取线程（1~20）</label><input id="rmTake" type="number" min="1" max="20" value="1"></div>
+    <div class="field"><label>提交并发（1~20）</label><input id="rmSubmit" type="number" min="1" max="20" value="10"></div>
+    <!-- V11.14：目标数量 / 任务间隔不再展示，固定默认 0（不限、无间隔）。 -->
+    <input id="rmTarget" type="hidden" value="0"><input id="rmInterval" type="hidden" value="0">
+    <label class="chkline"><input type="checkbox" id="rmPageParallel" checked> 多页并发加速（同一任务多个页面一次并发提交）</label>
+  </div>
+  <div class="row"><button class="ghost" id="rmCancel">取消</button><button class="danger" id="rmOk">确认开启</button></div>
+</div></div>
+<!-- V11.9 功能弹窗：接口设置 / 定时任务 / 账号同步登录 / 批量查询定时任务 -->
+<div class="mask" id="panelMask"><div class="panel">
+  <h3><span id="panelTitle">设置</span><button class="close" id="panelClose" title="关闭">×</button></h3>
+  <div class="pbody" id="panelBody"></div>
+  <div class="pfoot"><button class="ghost" id="panelRefresh">↻ 刷新</button><button class="btn" id="panelDone">完成</button></div>
+</div></div>
+<div class="toast" id="toast"></div>
+<!-- V11.11 停止收尾提示：非阻塞浮层，显示任务表未提交任务数，提交完自动关闭 -->
+<div id="drainNotice" style="display:none;position:fixed;right:22px;bottom:76px;z-index:96;max-width:350px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.18);padding:16px 18px">
+  <div style="font-weight:700;margin-bottom:6px">⏳ 停止收尾中</div>
+  <div id="gDrainText" style="font-size:13px;line-height:1.6">正在提交已领取的任务…</div>
+  <label class="chkline" style="margin-top:10px"><input type="checkbox" id="gDrainRoundRobin" checked> 轮循重试</label>
+  <div class="muted" style="margin-top:6px">取消勾选后，一直失败的任务不再轮循重试。提示不阻塞操作，提交完自动关闭。</div>
+</div>
+
+<script>
+const TOKEN='__GUI_TOKEN__';
+const PORT=__GUI_PORT__;
+const $=id=>document.getElementById(id);
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function api(path,body={},method){
+  // 显式 method 优先；否则有 body 用 POST、无 body 用 GET。
+  const m=method||(body&&Object.keys(body).length?'POST':'GET');
+  const opt={method:m,headers:{'x-gui-token':TOKEN}};
+  if(m==='POST'){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body)}
+  const r=await fetch(path,opt);const j=await r.json().catch(()=>({ok:false,error:'BAD_RESPONSE'}));
+  if(!j.ok)throw new Error(j.error||'请求失败');return j;
+}
+function toast(msg,kind=''){const d=document.createElement('div');d.className=kind;d.textContent=msg;$('toast').appendChild(d);setTimeout(()=>d.remove(),3500)}
+function log(msg,kind=''){
+  const t=new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  const cls=kind==='err'?'e':kind==='ok'?'s':'t';
+  $('log').insertAdjacentHTML('beforeend',`<span class="${cls}">[${t}]</span> ${esc(msg)}\n`);
+  $('log').scrollTop=$('log').scrollHeight;
+}
+let confirmFn=null;
+function confirmBox(title,msg,fn){$('mTitle').textContent=title;$('mMessage').innerHTML=msg;confirmFn=fn;$('mask').classList.add('show')}
+// V11.13：任意弹窗（确认框/退出确认/狂抢参数/功能弹窗）打开时锁定页面滚动，全部关闭后恢复。
+function syncModalScroll(){
+  const open=!!document.querySelector('.mask.show');
+  document.documentElement.classList.toggle('modal-open',open);
+  document.body.classList.toggle('modal-open',open);
+}
+const modalObserver=new MutationObserver(syncModalScroll);
+document.querySelectorAll('.mask').forEach(m=>modalObserver.observe(m,{attributes:true,attributeFilter:['class']}));
+syncModalScroll();
+$('mCancel').onclick=()=>{$('mask').classList.remove('show');confirmFn=null};
+$('mOk').onclick=async()=>{$('mask').classList.remove('show');const f=confirmFn;confirmFn=null;if(f)await f()};
+
+// 实例列表：本地缓存最新状态，筛选/分页只基于缓存重绘，不额外请求接口。
+let allRows=[], page=1, lastSig='';
+function pageSize(){return Number($('fPageSize').value)||10}
+// 自然序：app1 < app2 < app10（数字按数值比较，而非字典序）。
+function naturalCmp(a,b){return String(a).localeCompare(String(b),undefined,{numeric:true,sensitivity:'base'})}
+function filteredRows(){
+  const q=($('fName').value||'').trim().toLowerCase(), st=$('fStatus').value;
+  const rows=allRows.filter(x=>{
+    if(q && !String(x.instance??'').toLowerCase().includes(q))return false;
+    if(st==='running' && !x.running)return false;
+    if(st==='stopped' && x.running)return false;
+    return true;
+  });
+  const sign=$('fSort').value==='desc'?-1:1;
+  rows.sort((x,y)=>sign*(naturalCmp(x.instance,y.instance)||(x.port-y.port)));
+  return rows;
+}
+function pagerNums(pages){
+  const win=2, list=[];
+  for(let i=1;i<=pages;i++) if(i===1||i===pages||Math.abs(i-page)<=win) list.push(i);
+  return list;
+}
+function renderPager(total,pages,size,start,shown){
+  const box=$('pagerBox');
+  // 自动刷新会重绘分页条：保留「跳至」输入框的焦点与内容，避免输入被打断。
+  const hadFocus=document.activeElement?.id==='pgJump', oldJump=$('pgJump')?.value;
+  if(!total){box.innerHTML='';$('fCount').textContent='筛选结果 0 条';return}
+  $('fCount').textContent=`筛选结果 ${total} 条`;
+  let h=`<div class="pager"><span class="pinfo">第 ${page} / ${pages} 页 · 显示 ${start+1}-${start+shown} 条 · 共 ${total} 条</span>`;
+  h+=`<button class="pg" data-pg="prev" ${page<=1?'disabled':''}>上一页</button>`;
+  let last=0;
+  for(const i of pagerNums(pages)){
+    if(last && i-last>1)h+='<span class="muted">…</span>';
+    h+=`<button class="pg ${i===page?'active':''}" data-pg="num" data-n="${i}">${i}</button>`;
+    last=i;
+  }
+  h+=`<button class="pg" data-pg="next" ${page>=pages?'disabled':''}>下一页</button>`;
+  h+=`<span class="muted">跳至</span><input class="pnum" type="number" id="pgJump" min="1" max="${pages}" value="${page}"><button class="pg" data-pg="jump">跳转</button></div>`;
+  box.innerHTML=h;
+  if(hadFocus){const n=$('pgJump');if(n){if(oldJump!==undefined)n.value=oldJump;n.focus()}}
+}
+function renderTable(){
+  const rows=filteredRows(), size=pageSize();
+  const pages=Math.max(1,Math.ceil(rows.length/size));
+  if(page>pages)page=pages;
+  const start=(page-1)*size, view=rows.slice(start,start+size);
+  if(!rows.length){
+    $('tableBox').innerHTML=allRows.length
+      ? '<div class="empty"><b>没有符合条件的实例</b>试试清空搜索词或切换状态筛选</div>'
+      : '<div class="empty"><b>暂无实例</b>点击上方「多开实例」启动一个或多个实例</div>';
+    renderPager(0,1,size,0,0);return;
+  }
+  let h='<table><thead><tr><th>实例</th><th>端口</th><th>状态</th><th>PID</th><th>数据目录</th><th style="min-width:250px">操作</th></tr></thead><tbody>';
+  for(const x of view){
+    const badge=x.running?'<span class="badge run"><span class="pulse"></span>运行中</span>':'<span class="badge stop">已停止</span>';
+    const ops=x.running
+      ? `<button class="mini ghost" data-a="stop" data-i="${esc(x.instance)}" data-p="${x.port}">停止</button>`
+      : `<button class="mini btn" data-a="start" data-i="${esc(x.instance)}" data-p="${x.port}" data-r="${esc(x.dataRoot)}">启动</button>`;
+    h+=`<tr>
+      <td><b>${esc(x.instance)}</b></td>
+      <td class="mono">${x.port}</td>
+      <td>${badge}</td>
+      <td class="mono">${x.pid??'-'}</td>
+      <td class="mono" title="${esc(x.dataDir)}">${esc(x.dataDir)}</td>
+      <td><div class="op">${ops}
+        <button class="mini ghost" data-a="open" data-u="${esc(x.consoleUrl)}">控制台</button>
+        <button class="mini ghost" data-a="log" data-i="${esc(x.instance)}">日志</button>
+        <button class="mini danger" data-a="clean" data-i="${esc(x.instance)}" data-p="${x.port}" data-r="${esc(x.dataRoot)}">删除</button>
+      </div></td></tr>`;
+  }
+  h+='</tbody></table>';
+  $('tableBox').innerHTML=h;
+  renderPager(rows.length,pages,size,start,view.length);
+}
+async function load(){
+  try{
+    const d=await api('/api/state');
+    $('ver').textContent=d.version||'';
+    allRows=d.instances||[];
+    const running=allRows.filter(x=>x.running).length;
+    $('sumChip').textContent=`运行中 ${running} / 共 ${allRows.length}`;
+    // 状态没变化时不重绘表格/分页条：避免 3 秒自动刷新打断用户点击与页码输入。
+    const sig=JSON.stringify(allRows);
+    if(sig!==lastSig){lastSig=sig;renderTable()}
+  }catch(e){$('sumChip').textContent='连接失败';toast('无法连接总控台服务: '+e.message,'err')}
+}
+
+// 筛选与分页控件（输入时即时重绘，不改变自动刷新行为）
+$('fName').addEventListener('input',()=>{page=1;renderTable()});
+$('fStatus').onchange=()=>{page=1;renderTable()};
+$('fPageSize').onchange=()=>{page=1;renderTable()};
+$('fSort').onchange=()=>{page=1;renderTable()};
+$('fReset').onclick=()=>{$('fName').value='';$('fStatus').value='all';$('fSort').value='asc';page=1;renderTable();toast('已重置筛选')};
+$('pagerBox').addEventListener('click',(e)=>{
+  const b=e.target.closest('button[data-pg]');if(!b||b.disabled)return;
+  const kind=b.dataset.pg, pages=Math.max(1,Math.ceil(filteredRows().length/pageSize()));
+  if(kind==='prev')page=Math.max(1,page-1);
+  else if(kind==='next')page=Math.min(pages,page+1);
+  else if(kind==='num')page=Number(b.dataset.n)||1;
+  else if(kind==='jump'){
+    const n=Number($('pgJump')?.value);
+    if(!Number.isInteger(n)||n<1||n>pages){toast('请输入 1-'+pages+' 之间的页码','err');return}
+    page=n;
+  }
+  renderTable();
+});
+$('pagerBox').addEventListener('keydown',(e)=>{
+  if(e.key==='Enter'&&e.target.id==='pgJump')$('pagerBox').querySelector('button[data-pg="jump"]')?.click();
+});
+
+$('tableBox').addEventListener('click',async(e)=>{
+  const b=e.target.closest('button[data-a]');if(!b)return;
+  const act=b.dataset.a, name=b.dataset.i, port=b.dataset.p, dataRoot=b.dataset.r;
+  try{
+    if(act==='open'){
+      // 嵌入式（内置窗口壳页）通过 postMessage 让壳页开标签；独立浏览器模式下退回 API。
+      if(window.parent!==window){window.parent.postMessage({type:'open-tab',url:b.dataset.u},'*');log('打开控制台标签: '+b.dataset.u);return}
+      await api('/api/open',{urls:[b.dataset.u]});log('打开控制台: '+b.dataset.u);return}
+    if(act==='log'){const d=await api('/api/log',{instance:name});log('日志 '+name+':\n'+(d.tail||'(空)'));return}
+    if(act==='start'){toast('正在启动 '+name+'...');const d=await api('/api/start',{instance:name,port:Number(port),dataRoot});log('启动 '+name+': '+JSON.stringify(d.result),'ok');toast(name+' 已启动','ok')}
+    else if(act==='stop'){toast('正在停止 '+name+'...');const d=await api('/api/stop',{instance:name,port:Number(port)});log('停止 '+name+': '+(d.result?.message||'完成'),'ok');toast(name+' 已停止','ok')}
+    else if(act==='clean'){confirmBox('删除实例数据',`确认删除实例 <b>${esc(name)}</b> 的全部数据？此操作不可恢复（会先停止实例，再删除配置、Token、缓存与日志）。`,async()=>{
+      const d=await api('/api/clean',{instance:name,port:Number(port),dataRoot});log('删除 '+name+': '+JSON.stringify(d.result),'ok');toast(name+' 已删除','ok')});return}
+    await load();
+  }catch(err){log('操作失败 '+name+': '+err.message,'err');toast('操作失败: '+err.message,'err')}
+});
+
+$('refreshBtn').onclick=()=>{load();toast('已刷新')};
+$('multiBtn').onclick=async()=>{
+  const count=Number($('mCount').value),startPort=Number($('mPort').value),prefix=$('mPrefix').value.trim()||'app';
+  if(!Number.isInteger(count)||count<1||count>200){toast('数量必须是 1-200 的整数','err');return}
+  try{toast(`正在多开 ${count} 个实例...`);const d=await api('/api/start-many',{count,startPort,prefix});
+    log('多开结果: 成功 '+(d.result?.started?.length||0)+' / 失败 '+(d.result?.failed?.length||0),d.result?.failed?.length?'err':'ok');
+    if(d.result?.failed?.length)log(d.result.failed.map(f=>f.instance+': '+f.error).join('\n'),'err');
+    toast('多开完成','ok');await load();
+  }catch(e){log('多开失败: '+e.message,'err');toast('多开失败: '+e.message,'err')}
+};
+$('openAllBtn').onclick=async()=>{try{const d=await api('/api/state');const urls=(d.instances||[]).filter(x=>x.running).map(x=>x.consoleUrl);if(!urls.length){toast('没有运行中的实例');return}
+  if(window.parent!==window){window.parent.postMessage({type:'open-tabs',urls},'*');log('打开 '+urls.length+' 个控制台标签','ok')}
+  else{await api('/api/open',{urls});log('打开 '+urls.length+' 个控制台','ok')}
+}catch(e){toast('失败: '+e.message,'err')}};
+$('startAllBtn').onclick=()=>confirmBox('启动全部实例','将启动<b>所有已停止的实例</b>（沿用各自原端口与数据目录），已运行中的实例不受影响。',async()=>{
+  try{const d=await api('/api/start-all',{},'POST');const s=(d.result?.started||[]).length,f=(d.result?.failed||[]).length;
+    log('启动全部: 成功 '+s+' / 失败 '+f,f?'err':'ok');
+    if(f)log((d.result.failed||[]).map(x=>x.instance+': '+x.error).join('\n'),'err');
+    toast('启动全部完成：成功 '+s+(f?'，失败 '+f:''),f?'err':'ok');await load();
+  }catch(e){log('启动全部失败: '+e.message,'err');toast('失败: '+e.message,'err')}});
+$('stopAllBtn').onclick=()=>confirmBox('停止全部实例','确认停止<b>所有运行中的实例</b>？各实例数据会保留，可随时重新启动。',async()=>{
+  try{const d=await api('/api/stop-all',{},'POST');const s=(d.result||[]).filter(x=>x.status==='stopped').length;log('停止全部: '+s+' 个已停止','ok');toast('已停止 '+s+' 个实例','ok');await load()}catch(e){toast('失败: '+e.message,'err')}});
+$('cleanAllBtn').onclick=()=>confirmBox('清除全部数据','⚠️ 确认清除<b>所有实例</b>的数据？所有配置、Token、Cookie、任务缓存将被<b>永久删除且无法恢复</b>！',async()=>{
+  try{const d=await api('/api/clean-all',{},'POST');log('清除全部: '+(d.result||[]).length+' 个实例','ok');toast('已清除全部数据','ok');await load()}catch(e){toast('失败: '+e.message,'err')}});
+// ===== 一键开启 / 停止所有实例的「自动循环」或「狂抢任务」=====
+// ===== V11.11 停止收尾提示：汇总所有实例 drain 状态，非阻塞浮层，提交完自动关闭 =====
+let drainTimer=null;
+function hideDrainNotice(){
+  const box=$('drainNotice');if(box)box.style.display='none';
+  if(drainTimer){clearInterval(drainTimer);drainTimer=null;}
+}
+function showDrainNotice(r){
+  const box=$('drainNotice');if(!box)return;
+  box.style.display='block';
+  $('gDrainText').innerHTML='<b>'+Number(r.active||0)+'</b> 个实例正在收尾，任务表共 <b>'+Number(r.remaining||0)+'</b> 个未提交任务，'
+    +'按领取时间早优先提交（单任务最多重试 3 次）';
+}
+async function pollDrainOnce(){
+  try{
+    const d=await api('/api/task-drain/status',{},'GET');
+    const r=d.result||{};
+    if(!r.active){hideDrainNotice();return false;}
+    showDrainNotice(r);return true;
+  }catch{return false;}
+}
+function startDrainNotice(){
+  if(drainTimer)clearInterval(drainTimer);
+  void pollDrainOnce();
+  drainTimer=setInterval(pollDrainOnce,1200);
+}
+$('gDrainRoundRobin').onchange=async()=>{
+  try{await api('/api/task-drain/config',{roundRobinRetry:$('gDrainRoundRobin').checked},'POST');}
+  catch(e){toast('设置轮循重试失败: '+e.message,'err');}
+};
+async function taskEngineAll(engine,action,params={}){
+  const label=(action==='start'?'开启':'停止')+(engine==='rush'?'狂抢任务':'自动循环');
+  toast('正在'+label+'（所有实例）...');
+  try{
+    // 停止指令透传「轮循重试」开关；启动指令透传狂抢参数。
+    const body=action==='start'?params:{roundRobinRetry:$('gDrainRoundRobin')?$('gDrainRoundRobin').checked:true};
+    const d=await api('/api/task-'+engine+'/'+action,body,'POST');const r=d.result||{};
+    const bad=(r.results||[]).filter(x=>!x.ok);
+    log(label+'全部: 成功 '+r.success+' / '+r.total+(bad.length?'，失败 '+bad.length:''),bad.length?'err':'ok');
+    if(bad.length)log(bad.map(x=>x.instance+': '+x.message).join('\n'),'err');
+    toast(label+'：成功 '+r.success+' / '+r.total,bad.length?'err':'ok');
+    if(action==='stop')startDrainNotice();
+    await load();
+  }catch(e){log(label+'失败: '+e.message,'err');toast('失败: '+e.message,'err')}
+}
+$('autoStartAllBtn').onclick=()=>confirmBox('开启自动循环','对所有<b>运行中</b>的实例开启任务平台自动循环（目标数量 0 = 持续循环）。各实例需先在任务平台登录，否则该实例会返回未登录错误。',()=>taskEngineAll('auto','start'));
+$('autoStopAllBtn').onclick=()=>confirmBox('停止自动循环','对所有运行中实例发送停止指令：<b>不再领取新任务</b>，剩余任务按领取时间早优先收尾提交（单任务重试 3 次、轮循重试），任务表清零才真正停止。',()=>taskEngineAll('auto','stop'));
+function openRushDialog(){
+  // 回填上次设置，默认在途上限 10 / 提交并发 10 / 领取线程 1 / 多页并发加速。
+  try{
+    const saved=JSON.parse(localStorage.getItem('naver_gui_rush')||'{}');
+    if(saved.maxPending)$('rmMaxPending').value=saved.maxPending;
+    if(saved.takeConcurrency)$('rmTake').value=saved.takeConcurrency;
+    if(saved.submitConcurrency)$('rmSubmit').value=saved.submitConcurrency;
+    if(saved.target!==undefined)$('rmTarget').value=saved.target;
+    if(saved.intervalSec!==undefined)$('rmInterval').value=saved.intervalSec;
+    if(saved.pageParallel!==undefined)$('rmPageParallel').checked=!!saved.pageParallel;
+  }catch{}
+  $('rushMask').classList.add('show');
+}
+$('rushStartAllBtn').onclick=openRushDialog;
+$('rmCancel').onclick=()=>$('rushMask').classList.remove('show');
+$('rushMask').onclick=(e)=>{if(e.target===$('rushMask'))$('rushMask').classList.remove('show')};
+$('rmOk').onclick=()=>{
+  const clamp=(v,min,max,d)=>{const n=Number(v);return Number.isFinite(n)?Math.min(max,Math.max(min,Math.trunc(n))):d};
+  const params={
+    maxPending:clamp($('rmMaxPending').value,1,20,10),
+    takeConcurrency:clamp($('rmTake').value,1,20,1),
+    submitConcurrency:clamp($('rmSubmit').value,1,20,10),
+    target:clamp($('rmTarget').value,0,100000,0),
+    intervalSec:clamp($('rmInterval').value,0,600,0),
+    pageParallel:$('rmPageParallel').checked,
+  };
+  params.intervalMs=params.intervalSec*1000;
+  try{localStorage.setItem('naver_gui_rush',JSON.stringify(params))}catch{}
+  $('rushMask').classList.remove('show');
+  taskEngineAll('rush','start',params);
+};
+$('rushStopAllBtn').onclick=()=>confirmBox('停止狂抢任务','对所有运行中实例发送停止指令：<b>不再抢新任务</b>，剩余任务按领取时间早优先收尾提交（单任务重试 3 次、轮循重试），任务表清零才真正停止。',()=>taskEngineAll('rush','stop'));
+
+// ===== 退出确认：必须先停止全部实例，才能正式关闭程序 =====
+let exitBusy=false;
+async function runningCount(){const d=await api('/api/state');return (d.instances||[]).filter(x=>x.running).length}
+function requestExit(){
+  if(exitBusy)return;
+  const n=allRows.filter(x=>x.running).length;
+  $('exitMsg').innerHTML=n
+    ? `需要停止全部实例才能关闭程序，当前还有 <b>${n}</b> 个运行中的实例。`
+    : '当前没有运行中的实例，可以安全关闭程序。';
+  $('exitOk').textContent='一键关闭全部实例';$('exitOk').disabled=false;$('exitCancel').disabled=false;
+  $('exitMask').classList.add('show');
+}
+$('exitCancel').onclick=()=>{if(!exitBusy)$('exitMask').classList.remove('show')};
+$('exitOk').onclick=async()=>{
+  if(exitBusy)return;exitBusy=true;
+  const ok=$('exitOk'),cancel=$('exitCancel');
+  ok.disabled=true;cancel.disabled=true;ok.textContent='正在关闭实例…';
+  log('退出流程：开始停止全部实例');
+  try{
+    await api('/api/stop-all',{},'POST');
+    // 等待全部实例真正退出（最多 30 秒），期间显示剩余数量。
+    let left=0;
+    for(let i=0;i<60;i++){
+      left=await runningCount();
+      $('exitMsg').innerHTML=`正在关闭实例，剩余 <b>${left}</b> 个运行中…`;
+      if(left===0)break;
+      await new Promise(r=>setTimeout(r,500));
+    }
+    if(left>0){
+      $('exitMsg').innerHTML=`仍有 <b>${left}</b> 个实例未能停止，请手动停止后再关闭。`;
+      ok.textContent='重试一键关闭全部实例';ok.disabled=false;cancel.disabled=false;exitBusy=false;
+      log('退出流程：仍有 '+left+' 个实例未停止，已阻止退出','err');return;
+    }
+    $('exitMsg').textContent='全部实例已关闭，正在退出…';
+    log('退出流程：全部实例已停止，准备退出','ok');
+    await new Promise(r=>setTimeout(r,300));
+    if(window.parent!==window){window.parent.postMessage({type:'app-exit'},'*')}
+    else{try{await fetch('/api/shutdown',{method:'POST',headers:{'x-gui-token':TOKEN,'Content-Type':'application/json'},body:'{}'})}catch{}toast('总控台已退出，可关闭此窗口','ok');log('总控台服务已退出','ok')}
+  }catch(e){
+    $('exitMsg').innerHTML='关闭失败：'+esc(e.message)+'，请重试或手动停止实例。';
+    ok.textContent='重试一键关闭全部实例';ok.disabled=false;cancel.disabled=false;exitBusy=false;
+    log('退出流程失败: '+e.message,'err');
+  }
+};
+// 内置窗口关闭按钮由 Go 拦截后，经壳页转发此消息，复用同一套退出确认。
+window.addEventListener('message',(e)=>{if(e.data?.type==='exit-request')requestExit()});
+$('exitBtn').onclick=()=>requestExit();
+// ===== V11.9 总控台功能弹窗（接口设置 / 定时任务 / 账号同步登录 / 批量查询定时任务）=====
+const G_HEADER_ALLOW=/^(accept|accept-encoding|accept-language|content-type|cookie|priority|user-agent|sec-ch-ua(?:-[a-z-]+|-wow64)?|sec-fetch-(dest|mode|site|user)|x-nstore-page-code|x-nstore-pagesession-id)$/;
+const G_REQUIRED=['cookie','user-agent','x-nstore-pagesession-id'];
+function gTokenize(text){
+  const out=[];let cur='';let quote=null;let escCh=false;
+  for(const ch of text){
+    if(escCh){cur+=ch;escCh=false;continue;}
+    if(ch==='\\'&&quote!=="'"){escCh=true;continue;}
+    if(quote){if(ch===quote)quote=null;else cur+=ch;continue;}
+    if(ch==="'"||ch==='"'){quote=ch;continue;}
+    if(/\s/.test(ch)){if(cur){out.push(cur);cur='';}continue;}
+    cur+=ch;
+  }
+  if(cur)out.push(cur);return out;
+}
+function gParseHeaders(text){
+  const trimmed=String(text||'').trim();
+  if(trimmed.startsWith('{')){
+    try{
+      const obj=JSON.parse(trimmed);
+      if(obj&&typeof obj==='object'&&!Array.isArray(obj)){
+        const raw={};for(const [k,v] of Object.entries(obj))raw[String(k).toLowerCase()]=String(v);
+        return gCleanHeaders(raw);
+      }
+    }catch{}
+  }
+  const flat=String(text||'').replace(/\\[ \t]*\r?\n[ \t]*/g,' ').replace(/\^\s*\r?\n\s*/g,' ').replace(/`\s*\r?\n\s*/g,' ').replace(/\r?\n/g,' ').trim();
+  const tokens=gTokenize(flat);const raw={};let foundFlag=false;
+  for(let i=0;i<tokens.length;i++){
+    const t=tokens[i].trim();let v=null;
+    if(t==='-H'||t==='--header'){v=tokens[++i];foundFlag=true;}
+    else if(t.startsWith('--header=')){v=t.slice(9);foundFlag=true;}
+    else if(t.startsWith('-H=')){v=t.slice(3);foundFlag=true;}
+    else if(t==='-b'||t==='--cookie'){v=tokens[++i];foundFlag=true;if(v)raw.cookie=v.trim();continue;}
+    else if(t.startsWith('--cookie=')){foundFlag=true;raw.cookie=t.slice(9).trim();continue;}
+    if(!v)continue;
+    const m=/^([^:]+):\s*(.*)$/.exec(v.trim());
+    if(m)raw[m[1].trim().toLowerCase()]=m[2].trim();
+  }
+  if(!foundFlag){
+    for(const line of String(text||'').split(/\r?\n/)){
+      const m=/^\s*([A-Za-z0-9-]+)\s*:\s*(.*?)\s*$/.exec(line);
+      if(m)raw[m[1].toLowerCase()]=m[2];
+    }
+  }
+  return gCleanHeaders(raw);
+}
+function gCleanHeaders(raw){
+  const alias={'x-shp-page-code':'x-nstore-page-code','x-shp-pagesession-id':'x-nstore-pagesession-id'};
+  for(const [a,b] of Object.entries(alias))if(raw[a]&&!raw[b])raw[b]=raw[a];
+  const headers={};for(const [k,v] of Object.entries(raw))if(G_HEADER_ALLOW.test(k))headers[k]=v;
+  return {headers,missing:G_REQUIRED.filter(k=>!headers[k]),count:Object.keys(headers).length};
+}
+function gFmtLocal(d){const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());}
+function gTodayRange(){const n=new Date();return {st:gFmtLocal(new Date(n.getFullYear(),n.getMonth(),n.getDate(),0,0,0)),et:gFmtLocal(new Date(n.getFullYear(),n.getMonth(),n.getDate(),23,59,59))};}
+function gNormalizeQueryTime(v){let s=String(v??'').trim().replace('T',' ');if(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s))s+=':00';return s;}
+function gField(id,label,val,ph){return '<div class="field"><label>'+esc(label)+'</label><input id="'+id+'" value="'+esc(val??'')+'" placeholder="'+esc(ph||'')+'"></div>';}
+function gNum(id,label,val,min,max){return '<div class="field"><label>'+esc(label)+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+esc(val??0)+'"></div>';}
+function gTag(t,cls){return '<span class="tag '+(cls||'')+'">'+esc(t)+'</span>';}
+function gInstanceTable(rows){
+  const list=rows||[];
+  if(!list.length)return '<span class="hint">暂无历史实例，请先用「多开实例」启动。</span>';
+  return '<table><thead><tr><th>实例</th><th>端口</th><th>状态</th><th>Token</th><th>数据目录</th></tr></thead><tbody>'+
+    list.map(x=>'<tr><td>'+esc(x.instance)+'</td><td class="mono">'+x.port+'</td><td>'+(x.running?gTag('运行中','ok'):gTag('已停止'))+'</td><td>'+(x.hasToken?gTag('可读','ok'):gTag('不可读','warn'))+'</td><td class="muted">'+esc(x.dataRoot||'-')+'</td></tr>').join('')+'</tbody></table>';
+}
+async function gFileB64(f){return await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]||'');r.onerror=()=>reject(new Error('文件读取失败'));r.readAsDataURL(f);});}
+let panelName='',panelCfg=null;
+const P={accounts:[],msPage:1,msPageSize:10,results:null,schedules:[],draft:null};
+async function getCfg(){return await api('/api/console/config')}
+// V11.18：代理错误码给出可读提示，避免用户只看到一串英文码。
+const PROXY_ERR_HINT={NO_RUNNING_INSTANCE:'没有可用的运行中实例（请先在总控台启动实例，并确认管理员 Token 可读）',INVALID_PATH:'非法的接口路径',PARSE_FAILED:'表格解析失败'};
+async function proxy(method,path,body){
+  const d=await api('/api/console/proxy',{method,path,body});
+  const r=d.result||{};
+  if(!r.ok){
+    const de=r.data&&r.data.error;
+    const msg=(de&&(de.message||de.code))||(typeof de==='string'?de:'')||r.error||'实例代理请求失败';
+    throw new Error(PROXY_ERR_HINT[msg]||msg);
+  }
+  return r.data||{};
+}
+const PANELS={
+  settings:{title:'接口设置 · 所有实例统一',render:renderSettingsPanel},
+  scheduler:{title:'定时任务 · 自动循环 / 狂抢任务',render:renderSchedulerPanel},
+  sync:{title:'账号同步登录',render:renderSyncPanel},
+  batch:{title:'批量查询定时任务（可定多个）',render:renderBatchPanel},
+  batchQuery:{title:'批量查询',render:renderBatchQueryPanel},
+};
+async function openPanel(name){
+  const p=PANELS[name];if(!p)return;
+  try{
+    panelCfg=await getCfg();panelName=name;
+    $('panelTitle').textContent=p.title;
+    $('panelBody').innerHTML='<span class="hint">加载中...</span>';
+    $('panelMask').classList.add('show');
+    await p.render(panelCfg);
+  }catch(e){toast('打开失败: '+e.message,'err');log('打开设置弹窗失败: '+e.message,'err')}
+}
+function closePanel(){$('panelMask').classList.remove('show');panelName='';}
+$('panelClose').onclick=closePanel;
+$('panelDone').onclick=closePanel;
+$('panelRefresh').onclick=()=>{if(panelName)openPanel(panelName)};
+$('panelMask').onclick=(e)=>{if(e.target===$('panelMask'))closePanel()};
+$('settingsBtn').onclick=()=>openPanel('settings');
+$('schedulerBtn').onclick=()=>openPanel('scheduler');
+$('syncBtn').onclick=()=>openPanel('sync');
+$('batchSchedBtn').onclick=()=>openPanel('batch');
+$('batchQueryBtn').onclick=()=>openPanel('batchQuery');
+
+// ---- 弹窗 1：接口设置（实例控制台「接口设置」全部功能）----
+async function renderSettingsPanel(c){
+  const sh=c.sharedHeaders||{},s=c.settings||{};
+  $('panelBody').innerHTML=
+    '<div class="psec"><h4>全局共享请求头（多开统一） <span id="gShState">'+gTag(sh.enabled?'已启用共享 · 所有实例统一':'未启用 · 各实例使用自己的请求头',sh.enabled?'ok':'')+'</span></h4>'+
+    '<div class="note">从本地文件一键导入，<b>所有实例（含以后新建的）立即统一生效</b>。支持 cURL 命令、JSON 对象、多行 Key: Value 三种格式（.txt/.json/.curl 均可）。共享启用时优先于各实例自己的请求头。</div>'+
+    '<div class="row"><div style="flex:1;min-width:240px"><label>选择本地文件（选中即解析并应用）</label><input id="gShFile" type="file" accept=".txt,.json,.curl,.log,text/plain,application/json"></div></div>'+
+    '<label style="display:block;margin-top:12px">共享请求头内容（JSON，可直接编辑后点「应用到所有实例」）</label>'+
+    '<textarea id="gShText" rows="7" placeholder=\'{"cookie":"...","user-agent":"..."}\'>'+esc(JSON.stringify(sh.headers||{},null,2))+'</textarea>'+
+    '<div class="hint" id="gShHint">'+(sh.enabled?'当前共享 '+Object.keys(sh.headers||{}).length+' 个字段':'尚未配置共享请求头')+'</div>'+
+    '<div class="row" style="margin-top:12px"><button class="btn" id="gShApply">应用到所有实例</button>'+
+    '<button class="btn ghost" id="gShClear" '+(sh.enabled?'':'disabled')+'>清除共享（恢复各实例独立）</button></div></div>'+
+    '<div class="psec"><h4>请求头解析与接口参数</h4>'+
+    '<label>从浏览器快速粘贴（DevTools → 右键请求 → Copy as cURL）</label>'+
+    '<textarea id="gCurl" rows="3" placeholder="curl \'https://search.shopping.naver.com/...\' -H \'cookie: ...\'"></textarea>'+
+    '<div class="row" style="margin-top:8px"><button class="btn ghost" id="gParse">解析并填入共享请求头</button><span class="hint" id="gParseHint">也支持直接粘贴多行 Key: Value；自动过滤无效字段并转成小写键名</span></div>'+
+    '<div style="display:none">'+
+      '<input id="gProxy" type="hidden" value="'+esc(s.proxy??'')+'">'+
+      '<input id="gCache" type="hidden" value="'+(s.cacheMinutes??0)+'">'+
+      '<input id="gRate" type="hidden" value="'+(s.rateLimit??60)+'">'+
+      '<input id="gMaxPages" type="hidden" value="'+(s.maxPages??10)+'">'+
+      '<input type="checkbox" id="gDemo" '+(s.demo?'checked':'')+'>'+
+    '</div>'+
+    '<div class="row" style="margin-top:14px"><button class="btn" id="gSaveSettings">保存接口参数（应用到所有实例）</button><span class="hint" id="gSaveHint"></span></div></div>';
+  const apply=async()=>{
+    let headers;try{headers=JSON.parse($('gShText').value||'{}');}catch{toast('共享请求头不是合法 JSON','err');return;}
+    if(!headers||typeof headers!=='object'||Array.isArray(headers)){toast('共享请求头必须是 JSON 对象','err');return;}
+    try{
+      const r=await api('/api/console/shared-headers',{headers},'POST');
+      const cnt=Object.keys(r.headers||headers).length;
+      $('gShState').innerHTML=gTag('已启用共享 · 所有实例统一','ok');$('gShClear').disabled=false;
+      $('gShHint').textContent='已应用到所有实例（'+cnt+' 个字段）';
+      toast(cnt?'已应用到所有实例（'+cnt+' 个字段）':'已保存空共享头','ok');log('总控台写入共享请求头 '+cnt+' 字段','ok');
+    }catch(e){toast(e.message,'err');}
+  };
+  $('gShApply').onclick=apply;
+  $('gShClear').onclick=async()=>{try{await api('/api/console/shared-headers/clear',{},'POST');openPanel('settings');toast('已清除共享请求头','ok');}catch(e){toast(e.message,'err');}};
+  $('gShFile').onchange=async()=>{
+    const f=$('gShFile').files[0];if(!f)return;
+    try{const r=gParseHeaders(await f.text());
+      if(!r.count){toast('未从文件识别到请求头，请检查内容','err');return;}
+      $('gShText').value=JSON.stringify(r.headers,null,2);await apply();
+      $('gShHint').textContent=r.missing.length?'已导入 '+r.count+' 个字段，缺少：'+r.missing.join(', '):'已导入并应用 '+r.count+' 个字段，三个必需字段齐全';
+    }catch(e){toast('读取文件失败: '+e.message,'err');}
+  };
+  $('gParse').onclick=()=>{
+    const r=gParseHeaders($('gCurl').value.trim());
+    if(!r.count){toast('没有识别到请求头，请检查粘贴内容','err');return;}
+    $('gShText').value=JSON.stringify(r.headers,null,2);
+    $('gParseHint').textContent=r.missing.length?'已填入 '+r.count+' 个字段，缺少：'+r.missing.join(', ')+'，还需点「应用到所有实例」':'已填入 '+r.count+' 个字段，三个必需字段齐全，点「应用到所有实例」生效';
+    toast('已解析并填入共享请求头','ok');
+  };
+  $('gSaveSettings').onclick=async()=>{
+    try{
+      await api('/api/console/settings',{settings:{proxy:$('gProxy').value.trim(),cacheMinutes:Number($('gCache').value),rateLimit:Number($('gRate').value),maxPages:Number($('gMaxPages').value),demo:$('gDemo').checked}},'POST');
+      $('gSaveHint').innerHTML=gTag('已保存并应用到所有实例','ok');toast('接口参数已保存','ok');log('总控台保存接口参数（全部实例生效）','ok');
+    }catch(e){$('gSaveHint').innerHTML=gTag(e.message,'err');toast('保存失败: '+e.message,'err');}
+  };
+}
+// ---- 弹窗 2：定时任务（自动循环 / 狂抢任务 勾选二选一）----
+async function renderSchedulerPanel(c){
+  const s=c.scheduler||{},mode=s.mode||'auto';
+  $('panelBody').innerHTML=
+    '<div class="psec"><h4>定时任务（由各实例服务进程自动执行，控制台关闭也生效）</h4>'+
+    '<label class="chk"><input type="checkbox" id="scEnabled" '+(s.enabled?'checked':'')+'> 启用定时任务</label>'+
+    '<div class="hint" style="margin-top:10px">控制对象（勾选其一，二选一）：</div>'+
+    '<div class="row" style="margin-top:6px">'+
+      '<label class="chk"><input type="checkbox" id="scModeAuto" '+(mode==='auto'?'checked':'')+'> 启动自动循环</label>'+
+      '<label class="chk"><input type="checkbox" id="scModeRush" '+(mode==='rush'?'checked':'')+'> 狂抢任务</label>'+
+    '</div>'+
+    '<div class="pgrid" style="margin-top:14px">'+
+      '<div class="field"><label>启动时间（年月日时分）</label><input id="scStart" type="datetime-local" step="60" value="'+esc(s.startTime||'')+'"></div>'+
+      '<div class="field"><label>停止时间（年月日时分）</label><input id="scStop" type="datetime-local" step="60" value="'+esc(s.stopTime||'')+'"></div>'+
+    '</div>'+
+    // V11.14：目标数量 / 任务间隔不再展示，固定默认 0。
+    '<input id="scTarget" type="hidden" value="0"><input id="scInterval" type="hidden" value="0">'+
+    '<div class="pgrid" id="scRushFields" style="margin-top:12px;display:none">'+
+      gNum('scMaxPending','在途上限（1~20）',s.maxPending??10,1,20)+
+      gNum('scTake','领取线程（1~20）',s.takeConcurrency??1,1,20)+
+      gNum('scSubmit','提交并发（1~20）',s.submitConcurrency??10,1,20)+
+      '<label class="chkline"><input type="checkbox" id="scPageParallel" '+(s.pageParallel===true?'checked':'')+'> 多页并发加速（同一任务多个页面一次并发提交，默认关闭）</label>'+
+    '</div>'+
+    '<div class="note">到达「启动时间」自动开启所选引擎（选择「狂抢任务」时按上面的在途上限 / 领取线程 / 提交并发 / 多页并发加速启动）；到达「停止时间」发出停止指令，<b>到停止时间就不能继续领取任务，先将已领取的任务提交完后再停止</b>。每组配置只触发一次，修改时间或参数重新保存即可再次定时。配置写入共享，所有实例统一生效；到点若任务平台未登录会记录跳过日志。</div>'+
+    '<div class="row"><button class="btn" id="scSave">保存设置</button><button class="btn ghost" id="scSync">同步配置 → 全部实例</button><span class="hint" id="scHint"></span></div></div>'+
+    '<div class="psec"><h4>运行状态与调度日志</h4><div id="scStatus"><span class="hint">加载中...</span></div></div>';
+  // V11.14：控制对象二选一，狂抢模式才展示在途上限 / 领取线程 / 提交并发。
+  const syncScMode=()=>{$('scRushFields').style.display=$('scModeRush').checked?'':'none';};
+  $('scModeAuto').onchange=()=>{$('scModeRush').checked=!$('scModeAuto').checked;syncScMode();};
+  $('scModeRush').onchange=()=>{$('scModeAuto').checked=!$('scModeRush').checked;syncScMode();};
+  syncScMode();
+  $('scSave').onclick=async()=>{
+    let start=$('scStart').value.slice(0,16),stop=$('scStop').value.slice(0,16);
+    if(!start||!stop){toast('请选择启动和停止时间','err');return;}
+    if(start===stop){toast('启动和停止时间不能相同','err');return;}
+    if(stop<start){toast('停止时间不能早于启动时间','err');return;}
+    const scClamp=(id,def)=>Math.min(20,Math.max(1,Number($(id).value)||def));
+    const scheduler={enabled:$('scEnabled').checked,startTime:start,stopTime:stop,
+      target:0,intervalMs:0,
+      mode:$('scModeRush').checked?'rush':'auto',
+      maxPending:scClamp('scMaxPending',10),takeConcurrency:scClamp('scTake',1),submitConcurrency:scClamp('scSubmit',10),
+      pageParallel:$('scPageParallel').checked};
+    try{
+      await api('/api/console/scheduler',{scheduler},'POST');
+      $('scHint').innerHTML=gTag('已保存，所有实例统一生效','ok');
+      toast('定时任务已保存','ok');log('总控台保存定时任务：'+scheduler.mode+' '+start+' ~ '+stop,'ok');
+      await gLoadSchedulerStatus();
+    }catch(e){$('scHint').innerHTML=gTag(e.message,'err');toast('保存失败: '+e.message,'err');}
+  };
+  $('scSync').onclick=async()=>{try{await api('/api/console/sync-now',{},'POST');toast('已同步到所有实例','ok');}catch(e){toast(e.message,'err');}};
+  await gLoadSchedulerStatus();
+}
+async function gLoadSchedulerStatus(){
+  const box=$('scStatus');if(!box)return;
+  try{
+    const d=await proxy('GET','/api/scheduler');
+    const s=d.status||{},cfg=d.config||{};
+    const logs=(s.logs||[]).slice(0,30).map(l=>'<tr><td class="mono">'+esc(l.time)+'</td><td>'+esc(l.msg)+'</td></tr>').join('');
+    box.innerHTML='<div class="row" style="gap:10px">'+gTag(s.enabled?'已启用':'未启用',s.enabled?'ok':'')+
+      gTag('控制对象：'+(cfg.mode==='rush'?'狂抢任务':'自动循环'),'ok')+
+      (cfg.mode==='rush'?gTag('多页并发加速：'+(cfg.pageParallel?'开启':'关闭'),cfg.pageParallel?'ok':''):'')+
+      gTag(s.inWindow?'运行窗口内':'窗口外')+gTag(s.running?'进行中':'未运行',s.running?'ok':'')+
+      '<span class="hint">当前 '+esc(s.now||'-')+'</span></div>'+
+      '<div class="hint">当前配置已触发：启动 '+(s.fired?.start?'是':'否')+' / 停止 '+(s.fired?.stop?'是':'否')+(s.lastAction?' · 上次动作：'+esc(s.lastAction.type)+' '+esc(s.lastAction.at):'')+'</div>'+
+      (logs?'<table><thead><tr><th style="width:90px">时间</th><th>内容</th></tr></thead><tbody>'+logs+'</tbody></table>':'<span class="hint">暂无调度日志</span>');
+  }catch(e){box.innerHTML='<span class="hint">状态读取失败（需有运行中的实例）：'+esc(e.message)+'</span>';}
+}
+
+// ---- 弹窗 3：账号同步登录（实例控制台「多实例同步」全部功能）----
+function gMsTargets(){return (panelCfg?.instances||[]).filter(x=>x.running&&x.hasToken);}
+function gMsPagerNums(pages){const win=2,list=[];for(let i=1;i<=pages;i++)if(i===1||i===pages||Math.abs(i-P.msPage)<=win)list.push(i);return list;}
+function gMsMappingHtml(){
+  const targets=gMsTargets(),accounts=P.accounts;
+  if(!targets.length)return '<span class="hint">没有「运行中且可读取 Token」的实例，请先用总控台启动实例。</span>';
+  if(!accounts.length)return '<span class="hint">请先选择账号表格（xlsx），这里会分页显示账号与实例的对应关系。</span>';
+  const paired=Math.min(targets.length,accounts.length);
+  const pages=Math.max(1,Math.ceil(accounts.length/P.msPageSize));
+  if(P.msPage>pages)P.msPage=pages;
+  const start=(P.msPage-1)*P.msPageSize,view=accounts.slice(start,start+P.msPageSize);
+  const rows=view.map((acc,i)=>{
+    const idx=start+i,it=idx<paired?targets[idx]:null;
+    return '<tr><td>'+(idx+1)+'</td><td class="mono">'+esc(acc.user)+'</td><td class="mono">'+esc('•'.repeat(Math.min(8,String(acc.pwd).length)))+'</td>'+
+      '<td>'+esc(acc.owner||'-')+'</td><td>'+(it?esc(it.instance)+' <span class="hint">('+it.port+')</span>':gTag('未分配','warn'))+'</td>'+
+      '<td>'+(it?gTag('将登录','ok'):'<span class="hint">不登录</span>')+'</td></tr>';
+  }).join('');
+  let h='<div class="hint">已导入账号 '+accounts.length+' 个 · 可登录实例 '+targets.length+' 个 · 一一对应登录 '+paired+' 个</div>';
+  if(targets.length>accounts.length)h+='<div class="note">账号比实例少：仅前 '+paired+' 个实例登录，剩余 <b>'+(targets.length-paired)+'</b> 个实例<b>不登录</b>，不会重复登录同一账号。</div>';
+  if(accounts.length>targets.length)h+='<div class="note">账号比实例多：前 '+paired+' 个账号分配给实例，其余账号暂不使用。</div>';
+  h+='<div class="row" style="margin-bottom:8px"><label style="margin:0" class="hint">每页显示</label><select id="msPageSize" style="width:120px;height:32px">'+
+    [10,20,50,100].map(n=>'<option value="'+n+'" '+(P.msPageSize===n?'selected':'')+'>'+n+' 条</option>').join('')+'</select></div>';
+  h+='<table><thead><tr><th>#</th><th>账号</th><th>密码</th><th>使用人员</th><th>分配实例</th><th>登录</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  h+='<div class="pager"><span class="pinfo">第 '+P.msPage+' / '+pages+' 页 · 显示 '+(start+1)+'-'+(start+view.length)+' 条 · 共 '+accounts.length+' 条</span>';
+  h+='<button class="pg" data-mpg="prev" '+(P.msPage<=1?'disabled':'')+'>上一页</button>';
+  let last=0;for(const i of gMsPagerNums(pages)){if(last&&i-last>1)h+='<span class="hint">…</span>';h+='<button class="pg '+(i===P.msPage?'active':'')+'" data-mpg="num" data-n="'+i+'">'+i+'</button>';last=i;}
+  h+='<button class="pg" data-mpg="next" '+(P.msPage>=pages?'disabled':'')+'>下一页</button>';
+  h+='<span class="hint">跳至</span><input class="pnum" type="number" id="msPageJump" min="1" max="'+pages+'" value="'+P.msPage+'"><button class="pg" data-mpg="jump">跳转</button></div>';
+  return h;
+}
+function gMsResultHtml(){
+  const r=P.results;if(!r)return '';
+  const rows=(r.results||[]).map(x=>'<tr><td>'+esc(x.instance)+'</td><td>'+x.port+'</td><td class="mono">'+esc(x.user)+'</td><td>'+(x.ok?gTag('成功','ok'):gTag('失败','err'))+'</td><td>'+esc(x.message)+'</td></tr>').join('');
+  return '<div class="row" style="margin-bottom:8px">'+gTag('成功 '+r.success+' / '+r.total,r.failed?'warn':'ok')+
+    (r.skipped?gTag(r.skipped+' 个实例账号不足，未登录','warn'):'')+'</div>'+
+    '<table><thead><tr><th>实例</th><th>端口</th><th>账号</th><th>结果</th><th>说明</th></tr></thead><tbody>'+rows+'</tbody></table>';
+}
+async function renderSyncPanel(c){
+  $('panelBody').innerHTML=
+    '<div class="psec"><h4>导入 xlsx 账号 → 一键登录所有实例的任务平台</h4>'+
+    '<div class="row"><div style="flex:1;min-width:240px"><label>账号表格（xlsx，含「账号」「密码」列，选中即解析）</label><input id="msFile" type="file" accept=".xlsx,.xls"></div></div>'+
+    '<div class="hint" id="msImportInfo">账号按顺序<b>一一对应</b>分配给运行中的实例；账号不足时只登录前 N 个实例，<b>不会重复登录同一账号</b>。导入的账号可分页查看。每个实例用自己的 Token 登录，登录态只留在该实例进程内。</div>'+
+    '<div id="msMapping" style="margin-top:12px">'+gMsMappingHtml()+'</div>'+
+    '<div class="row" style="margin-top:12px"><button class="btn" id="msLoginBtn" '+(P.accounts.length&&gMsTargets().length?'':'disabled')+'>一键登录所有实例</button><button class="btn ghost" id="msRefreshBtn">刷新实例列表</button></div>'+
+    '<div id="msResult" style="margin-top:12px">'+gMsResultHtml()+'</div></div>';
+  $('msMapping').addEventListener('click',(e)=>{
+    const b=e.target.closest('button[data-mpg]');if(!b||b.disabled)return;
+    const pages=Math.max(1,Math.ceil(P.accounts.length/P.msPageSize));const kind=b.dataset.mpg;
+    if(kind==='prev')P.msPage=Math.max(1,P.msPage-1);
+    else if(kind==='next')P.msPage=Math.min(pages,P.msPage+1);
+    else if(kind==='num')P.msPage=Number(b.dataset.n)||1;
+    else if(kind==='jump'){const n=Number($('msPageJump')?.value);if(!Number.isInteger(n)||n<1||n>pages){toast('请输入 1-'+pages+' 之间的页码','err');return}P.msPage=n;}
+    $('msMapping').innerHTML=gMsMappingHtml();
+  });
+  $('msMapping').addEventListener('change',(e)=>{if(e.target.id==='msPageSize'){P.msPageSize=Number(e.target.value)||10;P.msPage=1;$('msMapping').innerHTML=gMsMappingHtml();}});
+  $('msMapping').addEventListener('keydown',(e)=>{if(e.key==='Enter'&&e.target.id==='msPageJump')$('msMapping').querySelector('button[data-mpg="jump"]')?.click();});
+  $('msFile').onchange=async()=>{
+    const f=$('msFile').files[0];if(!f)return;
+    $('msImportInfo').innerHTML='<span class="hint">正在解析 '+esc(f.name)+' ...</span>';
+    try{
+      const d=await proxy('POST','/api/batch/parse',{file:await gFileB64(f)});
+      P.accounts=d.accounts||[];P.results=null;P.msPage=1;
+      $('msImportInfo').innerHTML=gTag('已导入 '+P.accounts.length+' 个账号','ok')+' <span class="hint">（工作表：'+esc(d.sheet||'-')+'）</span>';
+      $('msMapping').innerHTML=gMsMappingHtml();$('msResult').innerHTML='';
+      $('msLoginBtn').disabled=!P.accounts.length||!gMsTargets().length;
+      toast('已导入 '+P.accounts.length+' 个账号','ok');
+    }catch(e){$('msImportInfo').innerHTML=gTag('导入失败：'+e.message,'err');toast('导入失败: '+e.message,'err');}
+  };
+  $('msLoginBtn').onclick=async()=>{
+    if(!P.accounts.length||!gMsTargets().length){toast('请先导入账号并确认有运行中的实例','err');return;}
+    const btn=$('msLoginBtn');btn.disabled=true;btn.textContent='登录中...';
+    $('msResult').innerHTML='<span class="hint">正在逐实例登录，请稍候...</span>';
+    try{
+      const r=await proxy('POST','/api/task/login-all',{accounts:P.accounts});
+      P.results=r;$('msResult').innerHTML=gMsResultHtml();
+      toast('登录完成：成功 '+r.success+' / '+r.total,'ok');log('总控台一键登录全部实例：'+r.success+'/'+r.total,'ok');
+    }catch(e){$('msResult').innerHTML=gTag(e.message,'err');toast('登录失败: '+e.message,'err');}
+    finally{btn.disabled=false;btn.textContent='一键登录所有实例';}
+  };
+  $('msRefreshBtn').onclick=()=>{openPanel('sync');toast('实例列表已刷新');};
+}
+// ---- 弹窗 4：批量查询定时任务（可定多个）----
+const G_RANGE_OPTS=[['today','今天 00:00:00 ~ 23:59:59'],['yesterday','昨天 全天'],['month','本月 1 日 ~ 月末'],['last7','最近 7 天'],['custom','自定义固定时间']];
+function gBpListHtml(){
+  const list=P.schedules;
+  if(!list.length)return '<span class="hint">暂无定时任务，点「＋ 新增任务」创建（可创建多个不同时间/账号/导出路径的任务）。</span>';
+  return '<table><thead><tr><th>#</th><th>每天时间</th><th>查询范围</th><th>账号</th><th>导出路径</th><th>执行实例</th><th>状态</th><th style="min-width:210px">操作</th></tr></thead><tbody>'+
+    list.map((s,i)=>'<tr><td>'+(i+1)+'</td><td class="mono">'+esc(s.time||'-')+'</td><td>'+esc((G_RANGE_OPTS.find(x=>x[0]===s.rangeMode)||['','-'])[1])+'</td>'+
+      '<td>'+(s.accounts||[]).length+' 个</td><td class="muted">'+esc(s.exportPath||'-')+'</td><td>'+esc(s.runner||'未指定')+'</td>'+
+      '<td>'+(s.enabled?gTag('已启用','ok'):gTag('已停用'))+'</td>'+
+      '<td><div class="op"><button class="mini ghost" data-bp="edit" data-id="'+esc(s.id)+'">编辑</button>'+
+      '<button class="mini ghost" data-bp="run" data-id="'+esc(s.id)+'">立即执行</button>'+
+      '<button class="mini danger" data-bp="del" data-id="'+esc(s.id)+'">删除</button></div></td></tr>').join('')+'</tbody></table>';
+}
+function gBpEditHtml(d,c){
+  const def=gTodayRange();
+  const st=(d.st||'').replace(' ','T')||def.st,et=(d.et||'').replace(' ','T')||def.et;
+  const runners=(c.instances||[]).filter(x=>x.running&&x.hasToken);
+  const custom=d.rangeMode==='custom';
+  return '<div class="row" style="margin-bottom:12px"><label class="chk"><input type="checkbox" id="bpEnabled" '+(d.enabled?'checked':'')+'> 启用此任务</label>'+gTag('任务 '+esc(d.id||'新任务'),'ok')+'</div>'+
+    '<div class="pgrid">'+
+      '<div class="field"><label>每天执行时间</label><input id="bpTime" type="time" value="'+esc(d.time||'09:00')+'"></div>'+
+      '<div class="field"><label>查询时间范围</label><select id="bpRange">'+G_RANGE_OPTS.map(([v,l])=>'<option value="'+v+'" '+(d.rangeMode===v?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select></div>'+
+      '<div class="field"><label>执行实例（避免重复导出）</label><select id="bpRunner"><option value="">未指定</option>'+runners.map(x=>'<option value="'+esc(x.instance)+'" '+(d.runner===x.instance?'selected':'')+'>'+esc(x.instance)+' ('+x.port+')</option>').join('')+'</select></div>'+
+    '</div>'+
+    '<div class="pgrid" id="bpCustomRow" style="margin-top:12px;'+(custom?'':'display:none')+'">'+
+      '<div class="field"><label>自定义起始</label><input id="bpSt" type="datetime-local" step="1" value="'+esc(st)+'"></div>'+
+      '<div class="field"><label>自定义结束</label><input id="bpEt" type="datetime-local" step="1" value="'+esc(et)+'"></div>'+
+      '<div class="field" style="display:flex;align-items:flex-end"><button class="btn ghost" id="bpTodayBtn">默认今天</button></div>'+
+    '</div>'+
+    '<div class="hint" id="bpCustomHint" style="'+(custom?'':'display:none')+'">自定义固定时间默认「今天 00:00:00 ~ 23:59:59」，保存后每天按此固定范围查询。</div>'+
+    '<div style="margin-top:12px"><label>导出本地路径（运行本服务的电脑）</label><input id="bpPath" style="width:100%" value="'+esc(d.exportPath||'')+'" placeholder="C:\\导出\\账号统计.xlsx 或 C:\\导出目录"></div>'+
+    '<div class="hint">文件名按「开始时间_至_结束时间_总已完成N.xlsx」生成，每天一份不覆盖历史。填 .xlsx 文件时取其所在目录。</div>'+
+    '<div class="row" style="margin-top:12px"><div style="flex:1;min-width:240px"><label>账号表格（xlsx，含账号/密码列，可选「使用人员」，选中即解析）</label><input id="bpFile" type="file" accept=".xlsx,.xls"></div></div>'+
+    '<div class="hint" id="bpAccInfo">已保存 '+(d.accounts||[]).length+' 个账号'+((d.accounts||[]).length?'：'+esc(d.accounts.map(a=>a.user+(a.owner?'（'+a.owner+'）':'')).join(', ')):'')+'</div>'+
+    '<div class="row" style="margin-top:14px"><button class="btn" id="bpSaveTask">保存任务</button><button class="btn ghost" id="bpCancel">取消编辑</button><span class="hint" id="bpEditHint"></span></div>';
+}
+function gBpPaintList(){const box=$('bpList');if(box)box.innerHTML=gBpListHtml();}
+function gBpPaintEdit(){
+  const box=$('bpEdit');if(!box)return;
+  if(!P.draft){box.innerHTML='<span class="hint">点上方「＋ 新增任务」或列表里的「编辑」开始编辑。</span>';return;}
+  box.innerHTML=gBpEditHtml(P.draft,panelCfg||{instances:[]});
+  $('bpRange').onchange=()=>{const custom=$('bpRange').value==='custom';$('bpCustomRow').style.display=custom?'grid':'none';$('bpCustomHint').style.display=custom?'':'none';};
+  $('bpTodayBtn').onclick=()=>{const d=gTodayRange();$('bpSt').value=d.st;$('bpEt').value=d.et;toast('已恢复默认：今天全天');};
+  $('bpFile').onchange=async()=>{
+    const f=$('bpFile').files[0];if(!f)return;
+    try{
+      const r=await proxy('POST','/api/batch/parse',{file:await gFileB64(f)});
+      P.draft.accounts=r.accounts||[];
+      $('bpAccInfo').innerHTML=gTag('已解析 '+P.draft.accounts.length+' 个账号','ok')+' <span class="hint">'+esc(P.draft.accounts.map(a=>a.user+(a.owner?'（'+a.owner+'）':'')).join(', '))+'</span>';
+      toast('已解析账号，记得点「保存任务」','ok');
+    }catch(e){toast('解析失败：'+e.message,'err');}
+  };
+  $('bpCancel').onclick=()=>{P.draft=null;gBpPaintEdit();};
+  $('bpSaveTask').onclick=async()=>{
+    const range=$('bpRange').value;
+    const runners=(panelCfg?.instances||[]).filter(x=>x.running&&x.hasToken);
+    const task={
+      id:P.draft.id,enabled:$('bpEnabled').checked,time:$('bpTime').value||'09:00',rangeMode:range,
+      st:range==='custom'?gNormalizeQueryTime($('bpSt').value):'',et:range==='custom'?gNormalizeQueryTime($('bpEt').value):'',
+      exportPath:$('bpPath').value.trim(),
+      accounts:(P.draft.accounts||[]).slice(),
+      runner:$('bpRunner').value||(runners[0]?.instance||''),
+    };
+    const idx=P.schedules.findIndex(x=>x.id===task.id);
+    if(idx>=0)P.schedules[idx]=task;else P.schedules.push(task);
+    try{
+      await gBpSaveAll();P.draft=null;gBpPaintEdit();
+      toast('定时任务已保存（共 '+P.schedules.length+' 个）','ok');
+    }catch(e){$('bpEditHint').innerHTML=gTag(e.message,'err');toast('保存失败: '+e.message,'err');}
+  };
+}
+async function gBpSaveAll(){
+  const r=await api('/api/console/schedules',{schedules:P.schedules},'POST');
+  if(r.schedules&&r.schedules.length)P.schedules=r.schedules;
+  gBpPaintList();log('总控台保存批量查询定时任务：'+P.schedules.length+' 个','ok');
+  return r;
+}
+async function gLoadBpStatus(){
+  const box=$('bpStatus');if(!box)return;
+  try{
+    const d=await proxy('GET','/api/batch-scheduler');
+    const s=d.status||{};
+    const logs=(s.logs||[]).slice(0,30).map(l=>'<tr><td class="mono">'+esc(l.time)+'</td><td>'+esc(l.msg)+'</td></tr>').join('');
+    box.innerHTML='<div class="row" style="gap:10px">'+gTag(s.enabled?'已启用':'未启用',s.enabled?'ok':'')+
+      gTag('执行实例：'+esc(s.runner||s.instance||'-'))+'<span class="hint">当前 '+esc(s.now||'-')+' · 任务数 '+((s.schedules||[]).length)+'</span></div>'+
+      (s.lastRun?'<div class="hint">上次导出：'+esc(s.lastRun.file)+' · '+s.lastRun.success+'/'+s.lastRun.total+' 成功</div>':'')+
+      (logs?'<table><thead><tr><th style="width:90px">时间</th><th>内容</th></tr></thead><tbody>'+logs+'</tbody></table>':'<span class="hint">暂无执行日志</span>');
+  }catch(e){box.innerHTML='<span class="hint">状态读取失败（需有运行中的实例）：'+esc(e.message)+'</span>';}
+}
+async function renderBatchPanel(c){
+  P.schedules=(c.schedules||[]).slice();P.draft=null;
+  $('panelBody').innerHTML=
+    '<div class="psec"><h4>定时任务列表（可定多个）</h4>'+
+    '<div class="row"><button class="btn" id="bpAdd">＋ 新增任务</button><span class="hint">每天到点由指定执行实例批量登录查询并导出 xlsx；可保存多个不同时间、账号、路径的任务。</span></div>'+
+    '<div id="bpList" style="margin-top:12px"></div></div>'+
+    '<div class="psec"><h4>任务编辑</h4><div id="bpEdit"></div></div>'+
+    '<div class="psec"><h4>运行状态与执行日志</h4><div id="bpStatus"><span class="hint">加载中...</span></div></div>';
+  gBpPaintList();gBpPaintEdit();
+  $('bpAdd').onclick=()=>{
+    const runners=(c.instances||[]).filter(x=>x.running&&x.hasToken);
+    const d=gTodayRange();
+    P.draft={id:'bs-'+Date.now().toString(36),enabled:true,time:'09:00',rangeMode:'today',
+      st:'',et:'',exportPath:'',accounts:[],runner:runners[0]?.instance||''};
+    gBpPaintEdit();toast('已创建草稿，编辑后点「保存任务」');
+  };
+  $('bpList').addEventListener('click',async(e)=>{
+    const b=e.target.closest('button[data-bp]');if(!b)return;
+    const id=b.dataset.id,kind=b.dataset.bp;
+    if(kind==='edit'){const s=P.schedules.find(x=>x.id===id);if(s){P.draft={...s,accounts:(s.accounts||[]).slice()};gBpPaintEdit();}return;}
+    if(kind==='del'){
+      confirmBox('删除定时任务','确认删除该批量查询定时任务？',async()=>{
+        P.schedules=P.schedules.filter(x=>x.id!==id);
+        try{await gBpSaveAll();if(P.draft&&P.draft.id===id){P.draft=null;gBpPaintEdit();}toast('已删除','ok');}
+        catch(err){toast('删除失败: '+err.message,'err');}
+      });return;
+    }
+    if(kind==='run'){
+      const s=P.schedules.find(x=>x.id===id);if(!s)return;
+      b.disabled=true;b.textContent='执行中...';
+      try{
+        await gBpSaveAll();
+        const r=await proxy('POST','/api/batch-schedulers/run',{id});
+        toast('已导出：'+(r.result?.file||'完成'),'ok');log('批量查询定时任务立即执行：'+id,'ok');
+        await gLoadBpStatus();
+      }catch(err){toast('执行失败: '+err.message,'err');}
+      finally{b.disabled=false;b.textContent='立即执行';}
+    }
+  });
+  await gLoadBpStatus();
+}
+
+// ---- 弹窗 5：批量查询（V11.12 从实例控制台左侧导航搬到总控台）----
+const BQ={accounts:[],rows:[],running:false};
+function gBqRowsHtml(){
+  if(!BQ.rows.length)return '<span class="hint">尚未查询。导入账号并选择时间范围后点击「开始查询」。</span>';
+  const head='<table><thead><tr><th>#</th><th>账号</th><th>密码</th><th>使用人员</th><th>已完成数</th><th>总完成数</th><th>完成率</th><th>时间范围</th><th>状态</th></tr></thead><tbody>';
+  const body=BQ.rows.map((r,i)=>{
+    const rate=parseFloat(r.rate);
+    const cls=rate>=80?'ok':(rate>=50?'warn':'err');
+    return '<tr><td>'+(i+1)+'</td><td class="mono">'+esc(r.user)+'</td><td class="mono">'+esc(r.pwd)+'</td><td>'+esc(r.owner||'-')+'</td>'+
+      '<td>'+(r.error?'—':esc(String(r.completed??0)))+'</td><td>'+(r.error?'—':esc(String(r.total??0)))+'</td>'+
+      '<td>'+(r.error?'—':gTag(r.rate,cls))+'</td><td>'+esc((r.st||'')+' ~ '+(r.et||''))+'</td>'+
+      '<td>'+(r.error?'<span title="'+esc(r.error)+'">'+gTag('失败','err')+'</span>':gTag('成功','ok'))+'</td></tr>';
+  }).join('');
+  return head+body+'</tbody></table>';
+}
+function gBqSetRange(mode){
+  const n=new Date();
+  let st,et;
+  if(mode==='month'){st=new Date(n.getFullYear(),n.getMonth(),1,0,0,0);et=new Date(n.getFullYear(),n.getMonth()+1,0,23,59,59);}
+  else{st=new Date(n.getFullYear(),n.getMonth(),n.getDate(),0,0,0);et=new Date(n.getFullYear(),n.getMonth(),n.getDate(),23,59,59);}
+  if($('bqSt'))$('bqSt').value=gFmtLocal(st);
+  if($('bqEt'))$('bqEt').value=gFmtLocal(et);
+}
+function gBqProgress(text,ratio){
+  if($('bqProgress'))$('bqProgress').textContent=text;
+  if($('bqBarFill'))$('bqBarFill').style.width=Math.round(Math.max(0,Math.min(1,ratio||0))*100)+'%';
+}
+async function renderBatchQueryPanel(){
+  const def=gTodayRange();
+  $('panelBody').innerHTML=
+    '<div class="psec"><h4>1. 导入账号表格（xlsx）</h4>'+
+    '<div class="row"><div style="flex:1;min-width:240px"><label>账号文件</label><input id="bqFile" type="file" accept=".xlsx,.xls"></div></div>'+
+    '<div class="hint" id="bqImportInfo">选择文件后自动解析。表格需含「账号」「密码」两列，「使用人员」列可选（会带入查询结果与导出表）；也兼容 account/user/username、password/pwd、使用人/owner 表头。</div></div>'+
+    '<div class="psec"><h4>2. 选择时间范围</h4>'+
+    '<div class="row"><div class="field"><label>起始时间</label><input id="bqSt" type="datetime-local" step="1" value="'+esc(def.st)+'"></div>'+
+    '<div class="field"><label>结束时间</label><input id="bqEt" type="datetime-local" step="1" value="'+esc(def.et)+'"></div>'+
+    '<button class="btn ghost" id="bqTodayBtn">今天</button><button class="btn ghost" id="bqMonthBtn">本月</button></div>'+
+    '<div class="note">通过运行中的实例逐账号串行查询：每个账号会先用其账号密码登录再查询，不占用「任务平台」当前登录态。</div></div>'+
+    '<div class="psec"><h4>3. 开始查询</h4>'+
+    '<div class="row"><button class="btn" id="bqRunBtn">开始查询</button><button class="btn ghost" id="bqStopBtn">停止</button><span class="hint" id="bqProgress">已导入 '+BQ.accounts.length+' 个账号</span></div>'+
+    '<div style="margin-top:10px;height:8px;background:var(--line);border-radius:4px;overflow:hidden"><div id="bqBarFill" style="height:100%;width:0;background:var(--brand)"></div></div></div>'+
+    '<div class="psec"><h4>4. 查询结果 &amp; 导出</h4>'+
+    '<div class="row" style="margin-bottom:10px"><button class="btn" id="bqExportBtn">导出 xlsx</button><span class="hint">导出列：时间范围、已完成数、总完成数、完成率、账号、密码、使用人员</span></div>'+
+    '<div id="bqResult">'+gBqRowsHtml()+'</div></div>';
+  if(BQ.accounts.length)$('bqImportInfo').innerHTML=gTag('已导入 '+BQ.accounts.length+' 个账号','ok');
+  $('bqTodayBtn').onclick=()=>gBqSetRange('today');
+  $('bqMonthBtn').onclick=()=>gBqSetRange('month');
+  $('bqFile').onchange=async()=>{
+    const f=$('bqFile').files[0];if(!f)return;
+    $('bqImportInfo').innerHTML='<span class="hint">正在解析 '+esc(f.name)+' ...</span>';
+    try{
+      const r=await proxy('POST','/api/batch/parse',{file:await gFileB64(f)});
+      BQ.accounts=r.accounts||[];BQ.rows=[];
+      $('bqResult').innerHTML=gBqRowsHtml();
+      $('bqImportInfo').innerHTML=gTag('已导入 '+r.total+' 个账号','ok')+' <span class="hint">（工作表：'+esc(r.sheet||'-')+'）</span>';
+      gBqProgress('已导入 '+BQ.accounts.length+' 个账号',0);
+      toast('成功导入 '+r.total+' 个账号','ok');log('总控台批量查询导入账号 '+r.total+' 个','ok');
+    }catch(e){
+      const hint={EMPTY_FILE:'文件为空',INVALID_XLSX:'不是有效的 xlsx 文件',NO_ACCOUNTS_FOUND:'未找到账号数据（需含账号/密码列）'}[e.message]||e.message;
+      $('bqImportInfo').innerHTML=gTag('导入失败：'+hint,'err');toast('导入失败：'+hint,'err');
+    }
+  };
+  $('bqRunBtn').onclick=()=>gBqRun();
+  $('bqStopBtn').onclick=()=>{if(!BQ.running){toast('当前没有正在进行的查询');return;}BQ.running=false;toast('已请求停止，当前账号查询完成后中断');};
+  $('bqExportBtn').onclick=()=>gBqExport();
+}
+async function gBqRun(){
+  if(BQ.running){toast('查询进行中');return;}
+  if(!BQ.accounts.length){toast('请先导入账号','err');return;}
+  const st=gNormalizeQueryTime($('bqSt').value),et=gNormalizeQueryTime($('bqEt').value);
+  if(!st||!et){toast('请选择起始和结束时间','err');return;}
+  if(st>et){toast('起始时间不能晚于结束时间','err');return;}
+  BQ.running=true;BQ.rows=[];
+  const total=BQ.accounts.length;
+  const runBtn=$('bqRunBtn');if(runBtn){runBtn.disabled=true;runBtn.textContent='查询中...';}
+  try{
+    for(let i=0;i<total;i++){
+      if(!BQ.running)break;
+      const acc=BQ.accounts[i];
+      gBqProgress('查询中 '+(i+1)+' / '+total+'：'+acc.user,i/total);
+      try{
+        const d=await proxy('POST','/api/batch/query',{user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et});
+        BQ.rows.push(d.row||{user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:d.error||'查询失败'});
+      }catch(e){
+        BQ.rows.push({user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:e.message});
+      }
+      if($('bqResult'))$('bqResult').innerHTML=gBqRowsHtml();
+    }
+    const ok=BQ.rows.filter(r=>!r.error).length;
+    const stopped=BQ.rows.length<total;
+    gBqProgress((stopped?'已停止：':'查询完成：')+'成功 '+ok+' / '+BQ.rows.length,BQ.rows.length/total);
+    toast(stopped?'批量查询已停止':'批量查询完成',stopped?'':'ok');
+    log('总控台批量查询：成功 '+ok+' / '+BQ.rows.length,ok?'ok':'');
+  }finally{
+    BQ.running=false;
+    const rb=$('bqRunBtn');if(rb){rb.disabled=false;rb.textContent='开始查询';}
+  }
+}
+async function gBqExport(){
+  if(!BQ.rows.length){toast('暂无查询结果可导出','err');return;}
+  const st=gNormalizeQueryTime($('bqSt')?.value||''),et=gNormalizeQueryTime($('bqEt')?.value||'');
+  try{
+    const r=await proxy('POST','/api/batch/export',{rows:BQ.rows,st,et});
+    if(!r.file)throw new Error(r.error||'导出失败');
+    const bin=atob(r.file);
+    const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;a.download=r.filename||('账号统计_'+(st||'').slice(0,10)+'_'+(et||'').slice(0,10)+'.xlsx');
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    toast('已导出 xlsx','ok');log('总控台批量查询导出 xlsx','ok');
+  }catch(e){toast('导出失败：'+e.message,'err');}
+}
+
+setInterval(()=>{if($('autoRefresh').checked)load()},3000);
+log('总控台已就绪');load();
+</script>
+</body></html>

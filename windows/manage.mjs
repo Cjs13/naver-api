@@ -68,11 +68,11 @@ function persistMeta(cfg) {
   writeFileSync(cfg.metaFile, JSON.stringify({instance: cfg.instance, port: cfg.port, dataRoot: cfg.dataRoot}, null, 2));
 }
 
-function alive(pid) {
+export function alive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-function readPid(pidFile) {
+export function readPid(pidFile) {
   if (!existsSync(pidFile)) return null;
   const pid = Number(readFileSync(pidFile, 'utf8').trim());
   return Number.isInteger(pid) && pid > 0 ? pid : null;
@@ -83,7 +83,7 @@ function run(command, args, options = {}) {
   if (result.error || result.status !== 0) throw new Error('COMMAND_FAILED: ' + command + ' (exit ' + result.status + ')');
 }
 
-function portFree(port) {
+export function portFree(port) {
   return new Promise((done) => {
     const server = net.createServer();
     server.once('error', () => done(false));
@@ -91,7 +91,7 @@ function portFree(port) {
   });
 }
 
-async function health(instance, port) {
+export async function health(instance, port) {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/health`, {signal: AbortSignal.timeout(500)});
     if (!res.ok) return null;
@@ -112,7 +112,7 @@ async function waitForHealth(instance, port, timeoutMs = 5000, shouldAbort = nul
   return null;
 }
 
-function describe(cfg, pid, body) {
+export function describe(cfg, pid, body) {
   const tag = body?.instance === cfg.instance ? 'OK' : (pid ? 'PID_ALIVE_HEALTH_MISMATCH' : 'NOT_RUNNING');
   return [
     `Instance: ${cfg.instance} [${tag}]`,
@@ -125,7 +125,7 @@ function describe(cfg, pid, body) {
 }
 
 // 统一构造实例配置：stop/status 只给实例名时，从 .port / .dataroot 记录恢复端口和数据根目录。
-function buildCfg(args, env = process.env) {
+export function buildCfg(args, env = process.env) {
   const cfg = parseInstanceArgs(args, env);
   if (!cfg.portExplicit && existsSync(cfg.portFile)) {
     const saved = Number(readFileSync(cfg.portFile, 'utf8').trim());
@@ -143,7 +143,7 @@ function buildCfg(args, env = process.env) {
 }
 
 // 停止单个实例，返回结果对象；stop 和 stopall 共用，保证行为一致。
-async function stopInstance(cfg) {
+export async function stopInstance(cfg) {
   const stateFiles = [cfg.pidFile, cfg.portFile, cfg.dataRootFile];
   const pid = readPid(cfg.pidFile);
   if (!pid || !alive(pid)) {
@@ -165,7 +165,7 @@ async function stopInstance(cfg) {
 }
 
 // 启动单个实例（供 start 与 start-many 复用）
-async function startOne(cfg, healthTimeoutMs = 5000) {
+export async function startOne(cfg, healthTimeoutMs = 5000) {
   const pid = readPid(cfg.pidFile);
   if (pid && alive(pid)) {
     const body = await health(cfg.instance, cfg.port);
@@ -193,8 +193,13 @@ async function startOne(cfg, healthTimeoutMs = 5000) {
 
   // 监听子进程提前退出（端口冲突等），避免空等健康检查超时。
   let childExited = false;
+  let spawnError = '';
+  child.once('error', (e) => { spawnError = e?.message || String(e); childExited = true; });
   child.once('exit', () => { childExited = true; });
   const body = await waitForHealth(cfg.instance, cfg.port, healthTimeoutMs, () => childExited);
+  if (spawnError) {
+    try { writeFileSync(cfg.logFile, 'SPAWN_ERROR: ' + spawnError + '\n', {flag: 'a'}); } catch {}
+  }
   if (!body) {
     if (child.pid && alive(child.pid)) { try { process.kill(child.pid, 'SIGTERM'); } catch {} }
     for (const f of [cfg.pidFile, cfg.portFile, cfg.dataRootFile]) if (existsSync(f)) unlinkSync(f);
@@ -214,7 +219,7 @@ async function startOne(cfg, healthTimeoutMs = 5000) {
   return {status: 'started', instance: cfg.instance, port: cfg.port, pid: child.pid};
 }
 
-function normalizeCount(value) {
+export function normalizeCount(value) {
   const n = Number(String(value ?? '').trim());
   if (!Number.isInteger(n) || n < 1 || n > 200) throw new Error('Invalid count: use an integer from 1 to 200');
   return n;
@@ -235,7 +240,7 @@ function pickInstanceNames(prefix, count) {
 }
 
 // 汇总所有历史实例：优先读 .meta 永久档案，再补充 data 目录下遗留的实例。
-async function collectHistory() {
+export async function collectHistory() {
   const found = new Map();
   const defaultRoot = join(apiDir, 'data');
   for (const file of readdirSync(instanceDir)) {
@@ -277,7 +282,7 @@ async function listHistory() {
 }
 
 // 彻底清除一个实例：先停止（校验实例名，避免误杀），再删除数据目录和全部状态档案。
-async function cleanInstance(cfg) {
+export async function cleanInstance(cfg) {
   const pid = readPid(cfg.pidFile);
   if (pid && alive(pid)) {
     const body = await health(cfg.instance, cfg.port);
@@ -293,6 +298,105 @@ async function cleanInstance(cfg) {
     if (target) rmSync(target, {recursive: true, force: true});
   }
   return cfg.instance;
+}
+
+// 批量启动核心逻辑，CLI 与 GUI 共用。log 默认为空函数，CLI 传入 console.log 保持原输出。
+export async function startManyInstances(count, startPort, prefix, log = () => {}) {
+  count = normalizeCount(count);
+  startPort = normalizePort(startPort ?? 18081);
+  prefix = normalizeInstance(prefix ?? 'app');
+  if (!existsSync(join(apiDir, 'node_modules', 'fastify'))) throw new Error('SETUP_REQUIRED: run npm run setup first');
+  const names = pickInstanceNames(prefix, count);
+  log(`Batch starting ${count} instance(s):`);
+  const started = [];
+  const failed = [];
+  const usedPorts = new Set();
+  let nextPort = startPort;
+  for (let i = 0; i < count; i++) {
+    // 启动前即时找一个空闲端口，避免预先预留导致的端口竞态。
+    while (usedPorts.has(nextPort) || !(await portFree(nextPort))) {
+      nextPort++;
+      if (nextPort > 65535) throw new Error('NO_FREE_PORT: port range exhausted');
+    }
+    let port = nextPort;
+    usedPorts.add(port);
+    nextPort++; // 下一个实例从更高端口找起，保证端口互不相同
+    let done = false;
+    // 端口竞态重试：若 server 实际 bind 时发现被占用，换更高端口重试同一实例。
+    for (let attempt = 0; attempt < 8 && !done; attempt++) {
+      try {
+        // 批量场景给每个实例更长的健康检查时间（15000ms），避免冷启动竞态。
+        const r = await startOne(buildCfg([names[i], String(port)]), 15000);
+        started.push({instance: names[i], port, status: r.status});
+        log(`  [OK] ${names[i]} -> http://127.0.0.1:${port}/`);
+        done = true;
+      } catch (e) {
+        if (e.code === 'PORT_RACE' && attempt < 7) {
+          port = nextPort++;
+          usedPorts.add(port);
+          continue;
+        }
+        failed.push({instance: names[i], error: e.message});
+        log(`  [FAIL] ${names[i]} - ${e.message}`);
+        done = true;
+      }
+    }
+    if (i < count - 1) await new Promise((r) => setTimeout(r, 150));
+  }
+  log(`\nSummary: started=${started.length}/${count} failed=${failed.length}`);
+  log('Consoles:');
+  for (const s of started) log(`  ${s.instance}\thttp://127.0.0.1:${s.port}/`);
+  return {count, started, failed};
+}
+
+// 启动全部「已停止」的历史实例（GUI 的「启动全部」按钮复用）。
+// 沿用每个实例档案里的原端口与原数据目录，已运行中的实例直接跳过。
+export async function startAllInstances(healthTimeoutMs = 15000) {
+  const all = await collectHistory();
+  const started = [];
+  const failed = [];
+  for (const cfg of all) {
+    if (cfg.running) continue;
+    try {
+      const c = buildCfg([cfg.instance, String(cfg.port)], {NAVER_DATA_ROOT: cfg.dataRoot, PORT: String(cfg.port)});
+      const r = await startOne(c, healthTimeoutMs);
+      started.push({instance: cfg.instance, port: cfg.port, status: r.status});
+    } catch (e) {
+      failed.push({instance: cfg.instance, error: e.message});
+    }
+  }
+  return {started, failed};
+}
+
+// 停止所有运行中实例，返回结构化结果（GUI 复用）。
+export async function stopAllInstances() {
+  const files = readdirSync(instanceDir).filter((f) => f.endsWith('.pid'));
+  const results = [];
+  for (const file of files) {
+    const instance = file.slice(0, -4);
+    try {
+      const r = await stopInstance(buildCfg([instance]));
+      results.push({instance, status: r.status, message: r.message});
+    } catch (e) {
+      results.push({instance, status: 'failed', message: e.message});
+    }
+  }
+  return results;
+}
+
+// 清除所有实例数据，返回结构化结果（GUI 复用）。
+export async function cleanAllInstances() {
+  const all = await collectHistory();
+  const results = [];
+  for (const cfg of all) {
+    try {
+      await cleanInstance(buildCfg([cfg.instance], {NAVER_DATA_ROOT: cfg.dataRoot, PORT: String(cfg.port)}));
+      results.push({instance: cfg.instance, status: 'cleaned'});
+    } catch (e) {
+      results.push({instance: cfg.instance, status: 'failed', message: e.message});
+    }
+  }
+  return results;
 }
 
 export async function main([action, ...args]) {
@@ -322,52 +426,9 @@ export async function main([action, ...args]) {
   }
 
   // 批量启动：start-many <count> [startPort] [prefix]
-  // 自动分配不冲突端口、自动命名、逐个启动，并打印每个实例的控制台地址。
+  // 自动分配不冲突端口、自动命名、逐个启动，并打印每个实例的控制台地址（首次打开需输入令牌）。
   if (action === 'start-many') {
-    const count = normalizeCount(args[0]);
-    const startPort = normalizePort(args[1] ?? 18081);
-    const prefix = normalizeInstance(args[2] ?? 'app');
-    if (!existsSync(join(apiDir, 'node_modules', 'fastify'))) throw new Error('SETUP_REQUIRED: run npm run setup first');
-    const names = pickInstanceNames(prefix, count);
-    console.log(`Batch starting ${count} instance(s):`);
-    const started = [];
-    const failed = [];
-    const usedPorts = new Set();
-    let nextPort = startPort;
-    for (let i = 0; i < count; i++) {
-      // 启动前即时找一个空闲端口，避免预先预留导致的端口竞态。
-      while (usedPorts.has(nextPort) || !(await portFree(nextPort))) {
-        nextPort++;
-        if (nextPort > 65535) throw new Error('NO_FREE_PORT: port range exhausted');
-      }
-      let port = nextPort;
-      usedPorts.add(port);
-      nextPort++; // 下一个实例从更高端口找起，保证端口互不相同
-      let done = false;
-      // 端口竞态重试：若 server 实际 bind 时发现被占用，换更高端口重试同一实例。
-      for (let attempt = 0; attempt < 8 && !done; attempt++) {
-        try {
-          // 批量场景给每个实例更长的健康检查时间（15000ms），避免冷启动竞态。
-          const r = await startOne(buildCfg([names[i], String(port)]), 15000);
-          started.push({instance: names[i], port, status: r.status});
-          console.log(`  [OK] ${names[i]} -> http://127.0.0.1:${port}/`);
-          done = true;
-        } catch (e) {
-          if (e.code === 'PORT_RACE' && attempt < 7) {
-            port = nextPort++;
-            usedPorts.add(port);
-            continue;
-          }
-          failed.push({instance: names[i], error: e.message});
-          console.log(`  [FAIL] ${names[i]} - ${e.message}`);
-          done = true;
-        }
-      }
-      if (i < count - 1) await new Promise((r) => setTimeout(r, 150));
-    }
-    console.log(`\nSummary: started=${started.length}/${count} failed=${failed.length}`);
-    console.log('Consoles (auto-login):');
-    for (const s of started) console.log(`  ${s.instance}\thttp://127.0.0.1:${s.port}/`);
+    const {started, failed} = await startManyInstances(args[0], args[1] ?? 18081, args[2] ?? 'app', console.log);
     if (failed.length) throw new Error(`${failed.length} instance(s) failed to start`);
     return;
   }
@@ -382,19 +443,12 @@ export async function main([action, ...args]) {
   if (action === 'cleanall') {
     const all = await collectHistory();
     if (!all.length) { console.log('No instances to clean'); return; }
-    let cleaned = 0, failed = 0;
-    for (const cfg of all) {
-      try {
-        await cleanInstance(buildCfg([cfg.instance], {NAVER_DATA_ROOT: cfg.dataRoot, PORT: String(cfg.port)}));
-        console.log(`Cleaned: ${cfg.instance}`);
-        cleaned++;
-      } catch (e) {
-        failed++;
-        console.log(`Failed: ${cfg.instance} - ${e.message}`);
-      }
-    }
-    console.log(`Summary: cleaned=${cleaned} failed=${failed}`);
-    if (failed) throw new Error(`${failed} instance(s) failed to clean`);
+    const results = await cleanAllInstances();
+    const failed = results.filter((r) => r.status === 'failed');
+    for (const r of results) console.log(r.status === 'failed' ? `Failed: ${r.instance} - ${r.message}` : `Cleaned: ${r.instance}`);
+    const cleaned = results.length - failed.length;
+    console.log(`Summary: cleaned=${cleaned} failed=${failed.length}`);
+    if (failed.length) throw new Error(`${failed.length} instance(s) failed to clean`);
     return;
   }
 
@@ -417,17 +471,11 @@ export async function main([action, ...args]) {
   if (action === 'stopall') {
     const files = readdirSync(instanceDir).filter((f) => f.endsWith('.pid'));
     if (!files.length) { console.log('No instances to stop'); return; }
+    const results = await stopAllInstances();
     let stopped = 0, skipped = 0, failed = 0;
-    for (const file of files) {
-      const instance = file.slice(0, -4);
-      try {
-        const r = await stopInstance(buildCfg([instance]));
-        console.log(r.message);
-        if (r.status === 'stopped') stopped++; else skipped++;
-      } catch (e) {
-        failed++;
-        console.log(`Failed: ${instance} - ${e.message}`);
-      }
+    for (const r of results) {
+      console.log(r.status === 'failed' ? `Failed: ${r.instance} - ${r.message}` : r.message);
+      if (r.status === 'stopped') stopped++; else if (r.status === 'failed') failed++; else skipped++;
     }
     console.log(`Summary: stopped=${stopped} skipped=${skipped} failed=${failed}`);
     if (failed) throw new Error(`${failed} instance(s) failed to stop`);

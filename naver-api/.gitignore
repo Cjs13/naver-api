@@ -11,4 +11,3 @@ ui-dist/
 
 deploy/*.env
 deploy/*.receipt.json
-data/
