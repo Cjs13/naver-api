@@ -142,7 +142,7 @@ html.modal-open,body.modal-open{overflow:hidden}
       <button class="ghost" id="batchSchedBtn">批量查询定时任务</button>
       <button class="ghost" id="batchQueryBtn">批量查询</button>
     </div>
-    <div class="muted" style="margin-top:10px">多开会自动分配空闲端口与实例名；控制台需使用个人 Token 登录。「开启/停止自动循环」与「开启/停止狂抢任务」对所有运行中实例一键生效；点「停止」后<b>不再领取新任务，剩余任务按领取时间早优先收尾提交，任务表清零才真正停止</b>。各设置按钮打开对应弹窗，配置写入共享后对所有实例（含以后新建的）统一生效。</div>
+    <div class="muted" style="margin-top:10px">多开会自动分配空闲端口与实例名；控制台需使用个人 Token 登录。「开启/停止自动循环」与「开启/停止狂抢任务」对所有运行中实例一键生效；点「停止」后<b>不再领取新任务，剩余任务按截止时间优先收尾提交，任务表清零才真正停止</b>。各设置按钮打开对应弹窗，配置写入共享后对所有实例（含以后新建的）统一生效。</div>
   </div>
 
   <div class="card">
@@ -183,7 +183,7 @@ html.modal-open,body.modal-open{overflow:hidden}
 <!-- 狂抢任务启动参数：对所有运行中实例生效 -->
 <div class="mask" id="rushMask"><div class="modal" style="max-width:540px">
   <h3>开启狂抢任务</h3>
-  <p>对所有<b>运行中</b>的实例开启狂抢任务；先领取的任务优先提交（FIFO），在途任务达到上限后暂停领取，等待提交完成释放名额。各实例需先在任务平台登录。</p>
+  <p>对所有<b>运行中</b>的实例开启狂抢任务；待提交任务按截止时间优先，实际在途上限不超过提交并发，在途任务达到上限后暂停领取，等待提交完成释放名额。各实例需先在任务平台登录。</p>
   <div class="rgrid">
     <div class="field"><label>在途上限（1~20）</label><input id="rmMaxPending" type="number" min="1" max="20" value="10"></div>
     <div class="field"><label>领取线程（1~20）</label><input id="rmTake" type="number" min="1" max="20" value="1"></div>
@@ -405,7 +405,7 @@ function showDrainNotice(r){
   const box=$('drainNotice');if(!box)return;
   box.style.display='block';
   $('gDrainText').innerHTML='<b>'+Number(r.active||0)+'</b> 个实例正在收尾，任务表共 <b>'+Number(r.remaining||0)+'</b> 个未提交任务，'
-    +'按领取时间早优先提交（单任务最多重试 3 次）';
+    +'按截止时间优先提交（单任务最多重试 3 次）';
 }
 async function pollDrainOnce(){
   try{
@@ -440,7 +440,7 @@ async function taskEngineAll(engine,action,params={}){
   }catch(e){log(label+'失败: '+e.message,'err');toast('失败: '+e.message,'err')}
 }
 $('autoStartAllBtn').onclick=()=>confirmBox('开启自动循环','对所有<b>运行中</b>的实例开启任务平台自动循环（目标数量 0 = 持续循环）。各实例需先在任务平台登录，否则该实例会返回未登录错误。',()=>taskEngineAll('auto','start'));
-$('autoStopAllBtn').onclick=()=>confirmBox('停止自动循环','对所有运行中实例发送停止指令：<b>不再领取新任务</b>，剩余任务按领取时间早优先收尾提交（单任务重试 3 次、轮循重试），任务表清零才真正停止。',()=>taskEngineAll('auto','stop'));
+$('autoStopAllBtn').onclick=()=>confirmBox('停止自动循环','对所有运行中实例发送停止指令：<b>不再领取新任务</b>，剩余任务按截止时间优先收尾提交（单任务重试 3 次、轮循重试），任务表清零才真正停止。',()=>taskEngineAll('auto','stop'));
 function openRushDialog(){
   // 回填上次设置，默认在途上限 10 / 提交并发 10 / 领取线程 1 / 多页并发加速。
   try{
@@ -472,7 +472,7 @@ $('rmOk').onclick=()=>{
   $('rushMask').classList.remove('show');
   taskEngineAll('rush','start',params);
 };
-$('rushStopAllBtn').onclick=()=>confirmBox('停止狂抢任务','对所有运行中实例发送停止指令：<b>不再抢新任务</b>，剩余任务按领取时间早优先收尾提交（单任务重试 3 次、轮循重试），任务表清零才真正停止。',()=>taskEngineAll('rush','stop'));
+$('rushStopAllBtn').onclick=()=>confirmBox('停止狂抢任务','对所有运行中实例发送停止指令：<b>不再抢新任务</b>，剩余任务按截止时间优先收尾提交（单任务重试 3 次、轮循重试），任务表清零才真正停止。',()=>taskEngineAll('rush','stop'));
 
 // ===== 退出确认：必须先停止全部实例，才能正式关闭程序 =====
 let exitBusy=false;

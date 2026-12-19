@@ -18,6 +18,8 @@ getState().settings = {
 };
 const task = await import(pathToFileURL(join(import.meta.dirname, '../src/task-platform.mjs')).href);
 
+let badReply = false;
+let deadlineOffset = null;
 let takeCount = 0;
 let takeDelayMs = 0;
 let activeTakes = 0;
@@ -31,10 +33,12 @@ let activeSubmits = 0;
 let maxConcurrentSubmits = 0;
 const submitLog = [];
 
+let listRows = [], rejectNext = false;
 const mock = Fastify({logger: false});
 mock.post('/api/ve/7a3d1f597baf', async () => ({res: {code: '200', desc: null}, output: {tk: 'tk-test', ul: 2}}));
-mock.get('/api/ve/0660eeaca518', async () => ({res: {code: '200', desc: null}, output: []}));
+mock.get('/api/ve/0660eeaca518', async () => ({res: {code: '200', desc: null}, output: listRows}));
 mock.get('/api/ve/362b39b733dd', async () => {
+  if (badReply) return 'invalid-json';
   activeTakes++;
   maxConcurrentTakes = Math.max(maxConcurrentTakes, activeTakes);
   try {
@@ -49,7 +53,7 @@ mock.get('/api/ve/362b39b733dd', async () => {
   const id = 'RUSH' + (++takeCount);
   return {res: {code: '200', desc: null}, output: {
     task: {id, link: `http://127.0.0.1:${port}/naver?query=q${takeCount}&pagingIndex=1`, pageList: [1, 2]},
-    time: {take: '2026-12-15 00:00:00', dead: '2099-01-01 00:00:00', begin: null},
+    time: {take: '2026-12-15 00:00:00', dead: deadlineOffset === null ? '2099-01-01 00:00:00' : new Date(Date.now() + deadlineOffset).toISOString(), begin: null},
   }};
 });
 mock.post('/api/ve/dd56a31a7b86', async (req) => {
@@ -62,6 +66,11 @@ mock.post('/api/ve/dd56a31a7b86', async (req) => {
   const rec = {taskId, page, start: Date.now(), end: 0, takenAt: takeCount,
     pendingAt: statusAt.pending, takingAt: statusAt.taking};
   submitLog.push(rec);
+  if (rejectNext) {
+    rejectNext = false;
+    activeSubmits--;
+    return {res: {code:'300', desc:'任務不處於可提交態'}};
+  }
   try {
     const jitter = delayJitter ? ((Number(String(taskId).replace(/\D+/g, '')) || 0) % 3) * 25 : 0;
     await new Promise((r) => setTimeout(r, submitDelayMs + jitter + (slowPageMs && page === 1 ? slowPageMs : 0)));
@@ -159,11 +168,12 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
       await task.taskLogin('tester', 'right');
       takeCount = 0;
       submitDelayMs = 30;
-      await task.rushStart({target: 2, intervalMs: 0});
+      await task.rushStart({target: 2, intervalMs: 0, takeConcurrency: 5});
       await waitFor(() => !task.rushStatus().running, 10000);
       const s = task.rushStatus();
       assert.equal(s.running, false);
-      assert.ok(s.completed >= 2, 'target reached, completed=' + s.completed);
+      assert.equal(s.completed, 2);
+      assert.equal(s.taken, 2);
       assert.equal(s.submitting.length, 0);
     });
 
@@ -187,6 +197,7 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
       submitDelayMs = 80;
       maxConcurrentSubmits = 0;
       const s0 = await task.rushStart({target: 0, intervalMs: 0, maxPending: 5, submitConcurrency: 2});
+      assert.equal(s0.maxPending, 2);
       assert.equal(s0.submitConcurrency, 2);
       assert.equal(s0.pageParallel, true, 'multi-page parallel acceleration is on by default');
       try {
@@ -416,6 +427,91 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
         delayJitter = false;
         takeDelayMs = 0;
         submitDelayMs = 80;
+      }
+    });
+
+    await t.test('rush checks missing, completed, pending and expired by ID before resuming', async () => {
+      for (const status of ['completed', 'pending', 'expired']) {
+        await task.taskLogin('tester', 'right');
+        takeCount = 0;
+        rejectNext = true;
+        submitLog.length = 0;
+        listRows = [];
+        try {
+          task.rushStart({target:2, maxPending:1, pageParallel:false});
+          await waitFor(() => task.rushStatus().discarded === 1);
+          assert.equal(task.rushStatus().completed, 0);
+          assert.equal(takeCount, 1);
+          listRows = [{task:{id:'RUSH1', link:'http://127.0.0.1:' + port + '/naver?query=q1&pagingIndex=1',pageList:[2]}, status}];
+          await waitFor(() => !task.rushStatus().running, 9000);
+          const s = task.rushStatus();
+          assert.equal(s.completed, 2);
+          assert.equal(s.taken, status === 'expired' ? 3 : 2);
+          assert.equal(s.discarded, 0);
+          assert.equal(s.closed, status === 'expired' ? 1 : 0);
+          assert.deepEqual(submitLog.filter(x=>x.taskId==='RUSH1').map(x=>x.page),status==='pending' ? [1,2] : [1]);
+        } finally {
+          listRows = [];
+          if (task.rushStatus().running) { task.rushStop(); await waitFor(() => !task.rushStatus().running); }
+        }
+      }
+    });
+
+    await t.test('legacy pending row may requeue again after a failed reconciliation submission', async () => {
+      await task.taskLogin('tester', 'right');
+      takeCount = 0;
+      submitLog.length = 0;
+      submitFailFirst = 9;
+      listRows = [{task:{id:'RUSH1', link:'http://127.0.0.1:' + port + '/naver?query=q1&pagingIndex=1',pageList:[2]}}];
+      try {
+        task.rushStart({target:1, maxPending:1, pageParallel:false});
+        await waitFor(() => !task.rushStatus().running, 14000);
+        assert.equal(task.rushStatus().completed, 1);
+        assert.equal(takeCount, 1);
+        assert.deepEqual(submitLog.map(r=>r.page),[1,2,1,2,1,2,1,2,2,2]);
+      } finally {
+        listRows = [];
+        submitFailFirst = 0;
+        if (task.rushStatus().running) { task.rushStop(); await waitFor(() => !task.rushStatus().running); }
+      }
+    });
+
+    await t.test('deadline blocks late completion and replacement takes', async () => {
+      for (const offset of [-1000, 400]) {
+        await task.taskLogin('tester', 'right');
+        deadlineOffset = offset;
+        submitDelayMs = 1200;
+        submitLog.length = 0;
+        try {
+          task.rushStart({maxPending: 1});
+          await waitFor(() => task.rushStatus().discarded === 1, 2500);
+          const s = task.rushStatus();
+          assert.match(s.pauseReason, /截止/);
+          assert.equal(s.completed, 0);
+          assert.equal(s.takeCalls, 1);
+          assert.equal(submitLog.length, offset < 0 ? 0 : 2);
+        } finally {
+          deadlineOffset = null;
+          submitDelayMs = 80;
+          task.rushStop();
+          await waitFor(() => !task.rushStatus().running);
+        }
+      }
+    });
+
+    await t.test('ambiguous take stays paused even with no local tasks', async () => {
+      await task.taskLogin('tester', 'right');
+      badReply = true;
+      try {
+        task.rushStart({takeConcurrency: 1});
+        await waitFor(() => task.rushStatus().unknownTakes === 1);
+        await new Promise(r => setTimeout(r, 650));
+        assert.equal(task.rushStatus().takeCalls, 1);
+        assert.match(task.rushStatus().pauseReason, /领取结果不明/);
+      } finally {
+        badReply = false;
+        task.rushStop();
+        await waitFor(() => !task.rushStatus().running);
       }
     });
 

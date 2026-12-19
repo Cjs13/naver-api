@@ -74,14 +74,14 @@ test('manage stopall stops every instance listed by pid files', async () => {
   const portA = await freePort();
   let portB = await freePort();
   while (portB === portA) portB = await freePort();
-  const instancesDir = join(here, '../../.windows/instances');
+  const instancesDir = join(dataRoot, '.windows/instances');
   mkdirSync(instancesDir, {recursive: true});
   const madePidFiles = [];
   const children = [];
 
   const call = (args) => spawnSync(process.execPath, [manageFile, ...args], {
     cwd: join(here, '../..'), encoding: 'utf8',
-    env: {...process.env, NAVER_DATA_ROOT: dataRoot},
+    env: {...process.env, NAVER_DATA_ROOT: dataRoot, NAVER_TEST_ROOT: dataRoot},
   });
 
   try {

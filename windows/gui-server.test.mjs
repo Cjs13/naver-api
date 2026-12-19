@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, existsSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, existsSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import net from 'node:net';
 
-import {createGuiServer, buildConsoleLaunchArgs} from './gui-server.mjs';
+// 全量操作必须隔离实例档案，不能只隔离账号数据。
+const sandbox = mkdtempSync(join(tmpdir(), 'naver-gui-state-'));
+process.env.NAVER_TEST_ROOT = sandbox;
+mkdirSync(join(sandbox, '.windows', 'instances'), {recursive:true});
+test.after(() => rmSync(sandbox, {recursive:true, force:true}));
+const {createGuiServer, buildConsoleLaunchArgs} = await import('./gui-server.mjs');
 
 function freePort() {
   return new Promise((resolve, reject) => {

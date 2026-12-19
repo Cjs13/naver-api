@@ -110,7 +110,7 @@ test('V11.8 rush mode: FIFO submission, event-driven pool, multi-page parallel a
   assert(tp.includes('const settled = out.pageList.map((page) => taskSubmitPage(page, undefined, task).then('),
     'pages of one task are submitted concurrently for speed');
   assert(!tp.includes('await Promise.allSettled(out.pageList.map'), 'no longer waits for the slowest/timeout page');
-  assert(tp.includes('total >= rush.maxPending') && tp.includes('暂停抢任务'), 'wait for submissions to free a slot');
+  assert(tp.includes('total >= limit') && tp.includes('暂停抢任务'), 'wait for submissions to free a slot');
   assert(tp.includes('taskSubmitPage(page, undefined, task)'), 'submission is parameterized so it can run concurrently');
   assert(!tp.includes('session.task = previous'), 'no global session.task rewriting during parallel submission');
 });
@@ -124,7 +124,7 @@ test('V11.9 console panels: three-row quick actions, rush orchestration, shared 
   assert(html.includes("'/api/task-'+engine+'/'+action"), 'GUI orchestrates both auto loop and rush');
   assert(html.includes('scModeAuto') && html.includes('scModeRush'), 'scheduler mode is a two-choice checkbox');
   assert(html.includes('bpAdd') && html.includes('gBpSaveAll'), 'multiple batch schedules are manageable');
-  assert(html.includes('不再领取新任务，剩余任务按领取时间早优先收尾提交'), 'V11.11 stop semantics documented');
+  assert(html.includes('不再领取新任务，剩余任务按截止时间优先收尾提交'), 'V11.11 stop semantics documented');
   const gs = read('windows/gui-server.mjs');
   assert(gs.includes("'/api/task-rush/start'") && gs.includes('taskEngineAll'), 'rush one-click endpoints');
   assert(gs.includes('/api/console/config') && gs.includes('patchSharedConfig') && gs.includes('cleanSchedules'), 'console config endpoints');
@@ -295,7 +295,7 @@ test('V11.15 submit link: separate pool, single-pass template, shorter timeout, 
     'submissions use a dedicated connection pool');
   assert(tp.includes('TPL_TOKEN_RE') && tp.includes('.replace(TPL_TOKEN_RE'), 'one-pass placeholder substitution');
   assert(!tp.includes('const PH = {'), 'seven full-string split/join passes removed');
-  assert(tp.includes('SUBMIT_TIMEOUT_MS = 8000') && tp.includes('timeout: SUBMIT_TIMEOUT_MS'), 'submit-specific shorter timeout');
+  assert(tp.includes('SUBMIT_TIMEOUT_MS = 8000') && tp.includes('timeout: Math.min(SUBMIT_TIMEOUT_MS, remaining)'), 'submit-specific shorter timeout');
   assert(tp.includes('function taskSubmitStats') && tp.includes('submit: taskSubmitStats()'),
     'submit metrics exported and attached to engine status');
   assert(tp.includes('if (pageFetcher)') && tp.includes('TASK_FETCH_BAD_JSON'), 'injected fetcher output still validated');
@@ -329,8 +329,13 @@ test('V11.19 taking loop is a full-speed firehose pipeline: no half reservation 
   assert(tp.includes('rushTakeCalls++') && tp.includes('rushTakeFails++'), 'take request counters track the firehose');
   assert(tp.includes('rushTakeCalls = 0') && tp.includes('takeCalls: rushTakeCalls') && tp.includes('takeFails: rushTakeFails'),
     'status resets and exposes take request counters');
-  const grab = tp.slice(tp.indexOf('rushQueue.push(task);'), tp.indexOf('rushQueue.push(task);') + 400);
-  assert(grab.includes('rushDispatch();'), 'a grabbed task is dispatched to the submit pool immediately');
+  const start = tp.indexOf('rushQueue.push(task);');
+  const end = tp.indexOf('async function rushTakeLoop()', start);
+  assert(start >= 0 && end > start);
+  const grab = tp.slice(start, end);
+  const dispatch = grab.indexOf('rushDispatch();');
+  assert(dispatch > 0 && !/\bawait\b/.test(grab.slice(0, dispatch)),
+    'a grabbed task is dispatched before the next await');
   assert(tp.includes('领取 线程全速循环抢单、抢到即派发提交') || tp.includes('线程全速循环抢单、抢到即派发提交'),
     'startup log describes the full-speed take loop and immediate dispatch');
   const c = read('naver-api/console/index.html');
@@ -345,8 +350,8 @@ test('V11.17 split taken/in-flight pool from taking reservations so submitting r
   assert(!tp.includes('rushTakeReserved + rushQueue.length + rushActive.size'), 'taking reservations no longer occupy the taken-task count');
   assert(tp.includes('function rushTakeLimit()') && tp.includes('Math.min(rush.takeConcurrency, rush.maxPending)'),
     'taking in-flight limit equals the configured threads within the cap');
-  assert(tp.includes('const total = pending + reserved') && tp.includes('if (total >= rush.maxPending) {'),
-    'taking workers only pause at the shared in-flight cap');
+  assert(tp.includes('const total = pending + reserved') && tp.includes('if (total >= limit) {'),
+    'taking workers respect remaining target and in-flight cap');
   assert(tp.includes('rushRetryPending++') && tp.includes('rushRetryPending = Math.max(0, rushRetryPending - 1)'),
     'pending retries keep occupying a slot while waiting to requeue');
   assert(tp.includes('takeLimit: rushTakeLimit()'), 'status exposes the taking in-flight limit');

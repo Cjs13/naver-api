@@ -6,7 +6,7 @@ import net from 'node:net';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 const apiDir = join(root, 'naver-api');
-const stateDir = join(root, '.windows');
+const stateDir = join(process.env.NAVER_TEST_ROOT || root, '.windows');
 const instanceDir = join(stateDir, 'instances');
 
 export const DEFAULT_INSTANCE = 'default';
@@ -242,7 +242,7 @@ function pickInstanceNames(prefix, count) {
 // 汇总所有历史实例：优先读 .meta 永久档案，再补充 data 目录下遗留的实例。
 export async function collectHistory() {
   const found = new Map();
-  const defaultRoot = join(apiDir, 'data');
+  const defaultRoot = join(process.env.NAVER_TEST_ROOT || apiDir, 'data');
   for (const file of readdirSync(instanceDir)) {
     if (!file.endsWith('.meta')) continue;
     try {

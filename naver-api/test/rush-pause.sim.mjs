@@ -7,11 +7,12 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
+const recover = process.argv.includes('--recover');
 if (!process.send) {
   const root = mkdtempSync(join(tmpdir(), 'rush-local-'));
   try {
     const results = await Promise.all(Array.from({length: 25}, (_, i) => new Promise(resolve => {
-      const child = fork(new URL(import.meta.url), [], {
+      const child = fork(new URL(import.meta.url), process.argv.slice(2), {
         env: {...process.env, NAVER_DATA_ROOT: join(root, String(i))}, timeout: 60000,
       });
       let result;
@@ -40,13 +41,13 @@ if (!process.send) {
         return;
       }
       await sleep(120);
-      output = {desc: calls <= 10 ? 'task complete' : 'page complete'};
+      output = {desc: recover || calls <= 5 ? 'task complete' : 'page complete'};
     } else if (req.method === 'POST') output = {tk:'mock'};
     else if (req.url.endsWith('362b39b733dd')) {
       const n = ++calls;
-      if (n > 10 && task.rushStatus().completed < 10) premature++;
+      if (n > 5 && task.rushStatus().completed < 5) premature++;
       await sleep(30);
-      output = {task:{id:String(n), link:'http://127.0.0.1/?query=test', pageList:[1,2]}};
+      output = {time:{dead:new Date(Date.now()+15000).toISOString()},task:{id:String(n), link:'http://127.0.0.1/?query=test', pageList:[1,2]}};
     }
     res.end(JSON.stringify({res:{code:'200'},output}));
   });
@@ -64,25 +65,37 @@ if (!process.send) {
   };
   try {
     await task.taskLogin('test','test');
-    task.rushStart({takeConcurrency:5, submitConcurrency:5, maxPending:10, pageParallel:true});
-    assert.equal(task.rushStatus().taking, 5);
-    await until(s=>s.submitting.length===5 && s.taken===10);
+    task.rushStart({target:recover ? 10 : 0, takeConcurrency:5, submitConcurrency:5, maxPending:10, pageParallel:true});
+    await until(s=>s.taking===5 || s.taken>0);
+    assert.equal(task.rushStatus().takeCalls, 5);
+    await until(s=>s.submitting.length===5 && s.taken===5);
     await until(s=>s.pauseReason.includes('超时'));
-    assert.equal(task.rushStatus().takeCalls, 10);
-    assert.equal(calls,10);
-    await until(s=>s.discarded===10 && s.submitting.length===0);
-    await sleep(1100);
-    const s = task.rushStatus();
-    assert.equal(s.submit.timeouts,5);
-    assert.equal(premature,0);
-    assert.equal(calls,20);
-    assert.equal(s.completed,10);
-    assert.equal(s.pending,10);
-    assert.equal(s.retrying,0);
-    assert(s.pauseReason.includes('重试耗尽'));
-    task.rushStop({roundRobinRetry:false});
-    await until(s=>!s.running);
-    process.send({calls, timeouts:s.submit.timeouts, completed:s.completed, held:s.pending, premature});
+    assert.equal(task.rushStatus().takeCalls, 5);
+    assert.equal(calls,5);
+    if (recover) {
+      await until(s=>!s.running);
+      const s = task.rushStatus();
+      assert.equal(s.taken,10);
+      assert.equal(s.completed,10);
+      assert.equal(s.pending,0);
+      assert.equal(s.submit.timeouts,5);
+      assert.equal(premature,0);
+      process.send({calls, timeouts:s.submit.timeouts, completed:s.completed, held:s.pending, premature});
+    } else {
+      await until(s=>s.discarded===5 && s.submitting.length===0);
+      await sleep(1100);
+      const s = task.rushStatus();
+      assert.equal(s.submit.timeouts,5);
+      assert.equal(premature,0);
+      assert.equal(calls,10);
+      assert.equal(s.completed,5);
+      assert.equal(s.pending,5);
+      assert.equal(s.retrying,0);
+      assert(s.pauseReason.includes('重试耗尽'));
+      task.rushStop({roundRobinRetry:false});
+      await until(s=>!s.running);
+      process.send({calls, timeouts:s.submit.timeouts, completed:s.completed, held:s.pending, premature});
+    }
   } finally {
     mock.close();
     mock.closeAllConnections();

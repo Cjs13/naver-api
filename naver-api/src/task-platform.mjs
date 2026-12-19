@@ -56,9 +56,14 @@ export function createTaskPlatform({primary = false} = {}) {
     throw new PublicError(status, code, detail);
   }
 
+  function deadlineOf(task) {
+    const ms = typeof task.dead === 'string' ? Date.parse(task.dead.replace(' ', 'T')) : NaN;
+    return Number.isFinite(ms) ? ms : Infinity;
+  }
+
   function publicTask(task) {
     if (!task) return null;
-    const deadlineMs = task.dead ? Date.parse(task.dead.replace(' ', 'T')) : null;
+    const deadlineMs = deadlineOf(task);
     return {
       taskId: task.id,
       link: task.link,
@@ -177,10 +182,11 @@ export function createTaskPlatform({primary = false} = {}) {
     return session.tasks.map(publicTask);
   }
 
-  async function taskList() {
+  async function readTaskRows(timeoutMs = 20000) {
     if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
     // 与官方 cURL 的 header 一致（尤其 referer /task_list）。
     const out = await platformRequest(ENDPOINTS.list, {
+      timeout: timeoutMs,
       token: session.tk,
       headers: {
         accept: 'application/json, text/plain, */*',
@@ -198,7 +204,13 @@ export function createTaskPlatform({primary = false} = {}) {
     });
     const raws = Array.isArray(out) ? out
       : Array.isArray(out?.dataList) ? out.dataList
-        : Array.isArray(out?.items) ? out.items : [];
+        : Array.isArray(out?.items) ? out.items : null;
+    if (!raws) fail('TASK_BAD_RESPONSE', 502);
+    return raws;
+  }
+
+  async function taskList() {
+    const raws = await readTaskRows();
     session.tasks = raws.map(normalizeListTask).filter(Boolean);
     return {tasks: publicTasks(), total: session.tasks.length};
   }
@@ -213,7 +225,7 @@ export function createTaskPlatform({primary = false} = {}) {
     if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s)) s += ':00';
     return s;
   }
-  async function taskQueryStats(st, et) {
+  async function taskQueryStats(st, et, strict = false) {
     if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
     st = normalizeQueryTime(st);
     et = normalizeQueryTime(et);
@@ -232,7 +244,7 @@ export function createTaskPlatform({primary = false} = {}) {
       response = await undiciFetch(BASE + ENDPOINTS.query + '?' + qs, {
         headers: {accept: 'application/json', authorization: `Bearer ${session.tk}`, referer: 'https://nlz.hauishbsjdc.com/me', 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'},
         dispatcher: dispatcher(),
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(strict ? 4000 : 20000),
       });
     } catch (e) {
       if (e?.name === 'TimeoutError' || e?.name === 'AbortError') fail('TASK_TIMEOUT', 504);
@@ -245,13 +257,17 @@ export function createTaskPlatform({primary = false} = {}) {
     if (code !== '200') {
       const desc = envelope?.res?.desc;
       // 频率限制单独给明确错误码，前端可提示"稍后重试"
-      if (code === '300' && typeof desc === 'string' && /频繁|frequent|fast/i.test(desc)) {
+      if (code === '300' && typeof desc === 'string' && /[频頻]繁|frequent|fast/i.test(desc)) {
         fail('TASK_QUERY_TOO_FAST', 429, desc);
       }
       const c = typeof desc === 'string' && desc ? desc.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60).toUpperCase() : 'TASK_REJECTED';
       fail(c || 'TASK_REJECTED', 400, typeof desc === 'string' && desc ? desc : undefined);
     }
     const out = envelope.output ?? {};
+    if (strict) {
+      const count = v => (typeof v === 'number' || typeof v === 'string') && /^\d+$/.test(String(v)) && Number.isSafeInteger(Number(v));
+      if (!out.un || out.un !== session.user || !count(out.tc) || !count(out.cc) || Number(out.cc) > Number(out.tc)) fail('TASK_STATS_UNVERIFIED', 502);
+    }
     const total = Math.max(0, Number(out.tc) || 0);
     const completed = Math.max(0, Number(out.cc) || 0);
     const rateStr = typeof out.cr === 'string' && out.cr ? out.cr : (total > 0 ? (completed / total * 100).toFixed(2) + '%' : '0.00%');
@@ -290,7 +306,8 @@ export function createTaskPlatform({primary = false} = {}) {
     if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
     const out = await platformRequest(ENDPOINTS.take, {token: session.tk});
     const raw = out.task;
-    if (!raw || typeof raw.id !== 'string' || typeof raw.link !== 'string') fail('TASK_INVALID', 502);
+    if (!raw) fail('TASK_INVALID', 502);
+    if (typeof raw.id !== 'string' || !raw.id.trim() || typeof raw.link !== 'string') fail('TASK_BAD_RESPONSE', 502);
     let link;
     try {
       link = new URL(raw.link);
@@ -450,6 +467,8 @@ export function createTaskPlatform({primary = false} = {}) {
   async function taskSubmitPage(page, dataOverride, task = session.task) {
     if (!session.tk) fail('TASK_NOT_LOGGED_IN', 401);
     if (!task) fail('TASK_NO_TASK', 409);
+    const deadline = deadlineOf(task);
+    if (deadline <= Date.now()) fail('TASK_DEADLINE_EXPIRED', 409);
     const buildStart = performance.now();
     let data = dataOverride;
     if (data === undefined || data === null) {
@@ -485,15 +504,18 @@ export function createTaskPlatform({primary = false} = {}) {
     const reqStart = performance.now();
     let out;
     try {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) fail('TASK_DEADLINE_EXPIRED', 409);
       out = await platformRequest(ENDPOINTS.submit, {
         method: 'POST', token: session.tk, body: payload,
-        pool: 'submit', timeout: SUBMIT_TIMEOUT_MS,
+        pool: 'submit', timeout: Math.min(SUBMIT_TIMEOUT_MS, remaining),
       });
     } catch (e) {
       recordSubmit(buildMs, bytes, performance.now() - reqStart, e);
       throw e;
     }
     recordSubmit(buildMs, bytes, performance.now() - reqStart, null);
+    if (Date.now() >= deadline) fail('TASK_DEADLINE_EXPIRED', 409);
     const desc = typeof out.desc === 'string' ? out.desc : '';
     if (guarded) {
       const complete = desc.includes('task complete');
@@ -596,6 +618,7 @@ export function createTaskPlatform({primary = false} = {}) {
   function drainOrder(all) {
     const idx = new Map(all.map((t, i) => [t.id, i]));
     return (a, b) => {
+      if (deadlineOf(a) !== deadlineOf(b)) return deadlineOf(a) - deadlineOf(b);
       const ta = a.take || '', tb = b.take || '';
       if (ta && tb && ta !== tb) return ta < tb ? -1 : 1;
       return (idx.get(b.id) ?? 0) - (idx.get(a.id) ?? 0); // 后插入的 index 大 = 更早领取
@@ -648,12 +671,13 @@ export function createTaskPlatform({primary = false} = {}) {
         const ordered = drainPendingList().sort(drainOrder(all));
         drainState.remaining = ordered.length;
         if (!ordered.length) { drainNote('任务表已清零（0 个未提交任务），停止完成', 'ok'); break; }
-        drainNote(`停止收尾第 ${round} 轮：任务表还有 ${ordered.length} 个未提交任务，按领取时间从早到晚提交`, 'warn');
+        drainNote(`停止收尾第 ${round} 轮：任务表还有 ${ordered.length} 个未提交任务，按截止时间优先提交`, 'warn');
         for (const t of ordered) {
           if (drainAbort || !session.tk) break;
           let ok = false;
           for (let attempt = 1; attempt <= DRAIN_MAX_ATTEMPTS; attempt++) {
             if (drainAbort || !session.tk) break;
+            if (deadlineOf(t) <= Date.now()) break;
             drainState.attempts++;
             try { ok = await drainSubmitTask(t); }
             catch (e) { drainNote(`任务 ${t.id} 第 ${attempt}/${DRAIN_MAX_ATTEMPTS} 次提交异常：${e?.detail || e?.code || e?.message || String(e)}`, 'err'); }
@@ -676,6 +700,10 @@ export function createTaskPlatform({primary = false} = {}) {
         const left = drainPendingList();
         drainState.remaining = left.length;
         if (!left.length) { drainNote('任务表已清零（0 个未提交任务），停止完成', 'ok'); break; }
+        if (left.every(t => deadlineOf(t) <= Date.now())) {
+          drainNote('剩余任务均已截止，请核对平台记录', 'warn');
+          break;
+        }
         if (!drainRoundRobin) {
           drainNote(`已取消轮循重试，放弃剩余 ${left.length} 个未提交任务并结束停止`, 'warn');
           break;
@@ -765,9 +793,9 @@ export function createTaskPlatform({primary = false} = {}) {
       return autoStatus();
     }
     runnerStop = true;
-    // V11.11：停止指令只阻止「继续领取」；剩余任务交给「停止收尾 drain」按领取时间早优先提交，
+    // V11.11：停止指令只阻止「继续领取」；剩余任务交给「停止收尾 drain」按截止时间优先提交，
     // 单任务重试 3 次、轮循重试，直到官方任务表清零才真正停止。
-    runnerLog('收到停止指令：不再领取新任务，剩余任务按领取时间早优先收尾提交', 'warn');
+    runnerLog('收到停止指令：不再领取新任务，剩余任务按截止时间优先收尾提交', 'warn');
     if (primary) startDrain('auto');
     return autoStatus();
   }
@@ -875,7 +903,7 @@ export function createTaskPlatform({primary = false} = {}) {
   let rushStopRequested = false;
   let rushTakeDone = false;
   let rushTaking;
-  let rushDiscarded = new Set(); // 重试次数用尽、本轮放弃的任务 ID
+  let rushDiscarded = new Set(); // 待核对，仍占领取名额
   let rushRetry = new Map();     // taskId -> 已重试次数
   let rushRetryTimers = new Set(); // 待回队的重试定时器，停止时统一取消
   let rushRetryPending = 0;      // 已领取、正等待退避回队的重试任务数（仍占在途名额）
@@ -946,9 +974,146 @@ export function createTaskPlatform({primary = false} = {}) {
   // 用尽次数才真正放弃。定时器不阻塞事件循环，停止时由 rushStop 统一取消。
   // 暂停只拦截新领取，不清空已领取任务，也不取消在途请求。
   function pauseTaking(reason) {
+    if (rush.unknownTakes) reason = '领取结果不明，请停止并核对平台任务表后再启动';
     if (rush.pauseReason === reason) return;
     rush.pauseReason = reason;
     rushLog('暂停领取：' + reason, 'warn');
+  }
+
+  // 同一账号、同一统计窗口、整批可归属才允许补记，不能用单个计数增量猜任务 ID。
+  function statsTime() {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', ' ');
+  }
+
+  async function reconcileCounts(run, owner, rows) {
+    const base = run.baseline;
+    if (!base || rows.length || !rushDiscarded.size || run.unknownTakes ||
+        rushTakeReserved || rushPendingCount() || run.completed + run.closed + rushDiscarded.size !== run.taken ||
+        statsTime() > base.et || Date.now() - lastQueryAt < QUERY_MIN_INTERVAL_MS) return;
+    const ids = [...rushDiscarded];
+    if (ids.some(id => !run.held.has(id) || completedTaskIds.has(id))) return;
+    const previous = run.expiryCheck;
+    run.expiryCheck = null;
+    // 已关闭任务可能有迟到回执；只核对关闭后新领取的独立批次，不能直接把旧完成数相减。
+    let start = base.st, total = base.total + run.taken, known = base.completed + run.completed;
+    if (run.closed) {
+      const boundary = run.closedBoundary;
+      if (!boundary || boundary.closed !== run.closed || !boundary.start || boundary.ambiguous ||
+          boundary.start <= boundary.previous || boundary.start < base.st || boundary.start > statsTime()) return;
+      start = boundary.start;
+      total = run.taken - boundary.taken;
+      known = run.completed - boundary.completed;
+      if (total !== known + ids.length) return;
+    }
+    const stats = await taskQueryStats(start, base.et, true);
+    if (run !== rush || session !== owner || !run.running || rushStopRequested || stats.user !== base.user ||
+        ids.some(id => !rushDiscarded.has(id)) || run.unknownTakes || rushTakeReserved || rushPendingCount()) return;
+    if (stats.total !== total) return;
+    const delta = stats.completed - known;
+    // 只有整批未完成且均已截止，才用两次一致的空列表和统计关闭，绝不计为成功。
+    const expired = delta === 0 && ids.every(id => deadlineOf(run.held.get(id)) <= Date.now());
+    if (expired) {
+      const key = JSON.stringify([ids,stats.total,stats.completed]);
+      if (previous !== key) {
+        run.expiryCheck = key;
+        pauseTaking('已截止且平台待办为空，等待二次确认未完成数');
+        return;
+      }
+    } else if (delta !== ids.length) return;
+    for (const id of ids) {
+      if (!expired) completedTaskIds.add(id);
+      rushDiscarded.delete(id);
+      run.held.delete(id);
+      run.blocked.delete(id);
+      run.requeued.delete(id);
+    }
+    session.tasks = session.tasks.filter(t => !ids.includes(t.id));
+    run.timeoutStreak = 0;
+    if (expired) {
+      run.closed += ids.length;
+      rushLog('连续两次核对确认已截止且未完成 ' + ids.length + ' 个，释放名额，不计成功', 'warn');
+    } else {
+      run.completed += ids.length;
+      run.statsCredited += ids.length;
+      rushLog('平台统计与空待办表一致，补记完成 ' + ids.length + ' 个，累计 ' + run.completed + ' 个', 'ok');
+    }
+  }
+
+  // 只读取快照，不用远端表覆盖同时入队的本地任务。缺行不等于已完成。
+  async function reconcileRush(run) {
+    const owner = session;
+    const ids = [...rushDiscarded];
+    run.checking = true;
+    try {
+      const rows = await readTaskRows(8000);
+      if (run !== rush || owner !== session || !run.running || rushStopRequested) return;
+      for (const id of ids) {
+        const matches = rows.filter(r => (r?.task?.id ?? r?.taskId) === id);
+        if (matches.length !== 1 || !rushDiscarded.has(id) || rushActive.has(id)) continue;
+        const row = matches[0];
+        const state = String(row.task?.status ?? row.status ?? '').trim().toLowerCase();
+        const done = state === 'completed' || row.taskComplete === true || row.desc === 'task complete';
+        const expired = state === 'expired' || state === 'cancelled';
+        if (done && (expired || state === 'pending' || row.canSubmit === true)) continue;
+        if (done || expired) {
+          rushDiscarded.delete(id);
+          run.held.delete(id);
+          run.blocked.delete(id);
+          run.requeued.delete(id);
+          rushRetry.delete(id);
+          session.tasks = session.tasks.filter(t => t.id !== id);
+          if (done && !completedTaskIds.has(id)) {
+            completedTaskIds.add(id);
+            run.completed++;
+            rushLog('平台确认任务 ' + id + ' 已完成', 'ok');
+          } else if (expired) {
+            run.closed++;
+            rushLog('平台确认任务 ' + id + ' 已过期或取消，不计成功', 'warn');
+          }
+          continue;
+        }
+        const fresh = normalizeListTask(row);
+        const local = run.held.get(id) ?? session.tasks.find(t => t.id === id);
+        if (!fresh || !fresh.pageList.length || !local || fresh.link !== local.link) continue;
+        if (row.canSubmit === false || row.task?.canSubmit === false) continue;
+        if (state && !['pending', 'submittable'].includes(state)) continue;
+        // 旧版待办列表无状态字段，显式拒绝后不能仅凭仍在列表反复重发。
+        const explicit = state === 'submittable' || state === 'pending' || row.canSubmit === true || row.task?.canSubmit === true;
+        const attempts = run.requeued.get(id) || 0;
+        if (attempts >= RUSH_MAX_SUBMIT_RETRIES || (!explicit && run.blocked.has(id))) continue;
+        fresh.dead ??= local.dead;
+        if (deadlineOf(fresh) <= Date.now()) continue;
+        rushDiscarded.delete(id);
+        run.held.delete(id);
+        // 重新入队不等于平台拒绝；只有明确拒绝才禁止无状态待办重试。
+        run.requeued.set(id, attempts + 1);
+        submitMetrics.retried++;
+        fresh.take ??= local.take;
+        Object.assign(local, fresh);
+        rushQueue.unshift(local);
+        rushLog('平台核对后优先提交任务 ' + id);
+      }
+      if (rows.length) run.expiryCheck = null;
+      else await reconcileCounts(run, owner, rows);
+      if (run !== rush || owner !== session || !run.running || rushStopRequested) return;
+      // 限频后本轮保留冷却，避免一次成功就回到 5 秒轮询。
+      if (run.checkDelay) run.checkDelay = 60000;
+      if (rushDiscarded.size && !run.pauseReason.includes('截止')) pauseTaking('待核对 ' + rushDiscarded.size + ' 个，自动复查中（重试耗尽或状态不明）');
+      rushDispatch();
+      rushNotify();
+    } catch (e) {
+      run.expiryCheck = null;
+      if (e.code === 'TASK_QUERY_TOO_FAST' || /[频頻]繁/.test(e.detail || '')) {
+        run.checkDelay = Math.min(120000, (run.checkDelay || 30000) * 2);
+        if (run === rush && owner === session && !rushStopRequested) pauseTaking('平台限频，' + run.checkDelay / 1000 + ' 秒后复查');
+        return;
+      }
+      if (run === rush && owner === session && !rushStopRequested) rushLog('核对失败，稍后复查：' + (e.code || '网络异常'), 'warn');
+    } finally {
+      run.checking = false;
+      run.nextCheck = Date.now() + (run.checkDelay || 5000);
+    }
   }
 
   function rushFailTask(task, reason, timedOut = false) {
@@ -961,9 +1126,12 @@ export function createTaskPlatform({primary = false} = {}) {
         pauseTaking('提交超时，等待已领任务全部确认');
       }
     }
+    if (!rush.pauseReason) pauseTaking('提交未确认，等待已领任务全部确认');
     const n = (rushRetry.get(task.id) || 0) + 1;
     rush.failed++;
-    if (n <= RUSH_MAX_SUBMIT_RETRIES && rush.running && !rushStopRequested) {
+    const remaining = deadlineOf(task) - Date.now();
+    if (/不[處处][於于]可提交[態态]/.test(reason)) rush.blocked.add(task.id);
+    if (!rush.requeued.has(task.id) && !rush.blocked.has(task.id) && remaining > 0 && n <= RUSH_MAX_SUBMIT_RETRIES && rush.running && !rushStopRequested) {
       rushRetry.set(task.id, n);
       submitMetrics.retried++;
       rushLog(`任务 ${task.id} ${reason}，${n}/${RUSH_MAX_SUBMIT_RETRIES} 次重试排队（优先提交）`, 'warn');
@@ -976,14 +1144,20 @@ export function createTaskPlatform({primary = false} = {}) {
         if (!rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.unshift(task);
         rushDispatch();
         rushNotify();
-      }, RUSH_RETRY_GAP_MS * n);
+      }, Math.min(RUSH_RETRY_GAP_MS * n, Math.floor(remaining / 10)));
       rushRetryTimers.add(timer);
     } else {
       rushRetry.delete(task.id);
       rushDiscarded.add(task.id);
-      pauseTaking('重试耗尽仍未确认，请停止收尾并核对平台任务表');
+      rush.held.set(task.id, task);
+      if (remaining <= 0) {
+        pauseTaking('已到截止时间仍未确认，自动核对平台记录');
+        rushLog('任务 ' + task.id + ' 已截止，不再重试', 'err');
+        return;
+      }
+      pauseTaking(n > RUSH_MAX_SUBMIT_RETRIES ? '重试耗尽，自动核对中' : '提交状态不明，自动核对中');
       submitMetrics.discarded++;
-      rushLog(`任务 ${task.id} ${reason}，已重试 ${RUSH_MAX_SUBMIT_RETRIES} 次仍失败，保留为待核对任务`, 'err');
+      rushLog(`任务 ${task.id} ${reason}，转入自动核对`, 'warn');
     }
   }
 
@@ -998,6 +1172,7 @@ export function createTaskPlatform({primary = false} = {}) {
       taking: Math.max(0, rushTakeReserved),
       takeCalls: rushTakeCalls,
       takeFails: rushTakeFails,
+      unknownTakes: rush.unknownTakes || 0,
       submitConcurrency: rush.submitConcurrency,
       pageParallel: rush.pageParallel,
       completed: rush.completed,
@@ -1011,6 +1186,9 @@ export function createTaskPlatform({primary = false} = {}) {
       queued: rushQueue.length,
       retrying: rushRetryPending,
       discarded: rushDiscarded.size,
+      reconcileVersion: 2, cooldownMs: rush.checkDelay || 0,
+      statsCredited: rush.statsCredited || 0, statsReady: Boolean(rush.baseline),
+      checking: Boolean(rush.checking), closed: rush.closed || 0,
       waiting: rush.waiting,
       current: rush.current,
       startedAt: rush.startedAt,
@@ -1035,7 +1213,9 @@ export function createTaskPlatform({primary = false} = {}) {
     const takeThreads = takeConcurrency || RUSH_DEFAULT_TAKE_CONCURRENCY; // 0 / 未传 = 单线程领取（保持旧行为）
     const concurrency = submitConcurrency || maxPending; // 0 / 未传 = 与在途上限一致
     rush = {
-      running: true, target, intervalMs, maxPending, takeConcurrency: takeThreads,
+      running: true, target, intervalMs, maxPending: Math.min(maxPending, concurrency), takeConcurrency: takeThreads,
+      statsCredited: 0, baseline: null,
+      unknownTakes: 0, checking: false, nextCheck: 0, closed: 0, blocked: new Set(), requeued: new Map(), held: new Map(),
       timeoutStreak: 0, pauseReason: '',
       submitConcurrency: concurrency, pageParallel: Boolean(pageParallel),
       completed: 0, failed: 0, taken: 0, pending: 0,
@@ -1059,7 +1239,7 @@ export function createTaskPlatform({primary = false} = {}) {
     if (rushQueue.length) pauseTaking('优先处理已有任务');
     rush.pending = rushPendingCount();
     rushLog(`狂抢任务已启动：领取 ${takeThreads} 线程全速循环抢单、抢到即派发提交，提交并发 ${concurrency} 个` + (rush.pageParallel ? '，多页并发加速' : '')
-      + `，在途上限 ${maxPending} 个（已领取未完成 + 正在领取，达上限暂停领取、提交腾出名额立刻补位）`
+      + `，在途上限 ${rush.maxPending} 个（已领取未完成 + 正在领取，达上限暂停领取、提交腾出名额立刻补位）`
       + (target > 0 ? `，目标完成 ${target} 个` : '，持续运行直到手动停止'));
     void rushLoop();
     return rushStatus();
@@ -1080,7 +1260,7 @@ export function createTaskPlatform({primary = false} = {}) {
     rushRetryPending = 0; // 待回队任务交由 drain 收尾，不再占狂抢在途名额
     rushQueue = [];
     rushTakeReserved = 0;
-    rushLog('收到停止指令：不再领取新任务，剩余任务按领取时间早优先收尾提交', 'warn');
+    rushLog('收到停止指令：不再领取新任务，剩余任务按截止时间优先收尾提交', 'warn');
     // 已在提交的并发任务先跑完，drain 再以官方任务表为准收尾，避免重复提交。
     startDrain('rush', () => Promise.allSettled([rushTaking, ...rushActive.values()]));
     rushNotify();
@@ -1097,18 +1277,22 @@ export function createTaskPlatform({primary = false} = {}) {
       const total = pending + reserved; // 已领取未完成 + 正在领取，共享同一个上限池
       rush.pending = pending;
       if (rush.pauseReason) {
-        if (total || rushDiscarded.size) {
+        if (total || rushDiscarded.size || rush.unknownTakes) {
           rush.waiting = true;
           await rushWaitEvent(500);
           continue;
         }
+        if (rush.closed) rush.closedBoundary = {
+          previous: rush.lastTake || statsTime(), taken:rush.taken, completed:rush.completed, closed:rush.closed,
+        };
         rush.pauseReason = '';
         rush.timeoutStreak = 0;
-        rushLog('已领任务全部确认，恢复领取', 'ok');
+        rushLog('已领任务已核对，恢复领取', 'ok');
       }
-      if (total >= rush.maxPending) {
+      const limit = rush.target ? Math.min(rush.maxPending, rush.target - rush.completed) : rush.maxPending;
+      if (total >= limit) {
         if (!rush.waiting) {
-          rushLog(`已领取 ${pending} 个 + 正在领取 ${reserved} 个已达在途上限 ${rush.maxPending}，暂停抢任务，等待并行提交消耗后继续`, 'warn');
+          rushLog(`已领取 ${pending} 个 + 正在领取 ${reserved} 个已达当前上限 ${limit}，暂停抢任务，等待并行提交消耗后继续`, 'warn');
         }
         rush.waiting = true;
         await rushWaitEvent(120);
@@ -1124,6 +1308,11 @@ export function createTaskPlatform({primary = false} = {}) {
       } catch (e) {
         rushReleaseReserved();
         rushTakeFails++;
+        // 断线时平台可能已派单，不能把缺失回执当作空单。
+        if (['TASK_TIMEOUT', 'TASK_NETWORK', 'TASK_BAD_RESPONSE', 'TASK_INVALID_LINK'].includes(e?.code)) {
+          rush.unknownTakes++;
+          pauseTaking();
+        }
         rush.failed++;
         rushLog('抢任务失败：' + (e?.detail || e?.code || e?.message || String(e)), 'err');
         rushNotify(); // 释放了一个预约名额，唤醒可能正因达上限而等待的线程
@@ -1141,6 +1330,14 @@ export function createTaskPlatform({primary = false} = {}) {
         pauseTaking('已领取任务未入队，请停止收尾并核对平台任务表');
       }
       if (!rushStopRequested && task && !completedTaskIds.has(task.id) && !rushDiscarded.has(task.id) && !rushRetry.has(task.id) && !rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.push(task);
+      if (!task || completedTaskIds.has(task.id) || rushActive.has(task.id) || rushRetry.has(task.id) || rushDiscarded.has(task.id)) rush.baseline = null;
+      // 用平台领取时间划分批次，避免本机复查和下一次领取恰好落在同一秒。
+      const stamp = task?.take;
+      const boundary = rush.closedBoundary;
+      if (typeof stamp === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(stamp)) {
+        if (!rush.lastTake || stamp > rush.lastTake) rush.lastTake = stamp;
+        if (boundary && (!boundary.start || stamp < boundary.start)) boundary.start = stamp;
+      } else if (boundary) boundary.ambiguous = true;
       rush.taken++;
       rush.pending = rushPendingCount();
       rushLog(`抢到任务 ${taken.task.taskId}（累计领取 ${rush.taken}，已领取未完成 ${rush.pending}/${rush.maxPending}，正在领取 ${rushTakeReserved}，排队第 ${rushQueue.length} 位提交）`);
@@ -1153,6 +1350,16 @@ export function createTaskPlatform({primary = false} = {}) {
   // 领取侧主循环：按 takeConcurrency 启动 N 个领取线程，全部结束后才允许提交侧收尾。
   async function rushTakeLoop() {
     try {
+      const run = rush, owner = session;
+      if (!rushQueue.length && !rushActive.size && !drainState.active) {
+        const start = statsTime();
+        try {
+          const base = await taskQueryStats(start, start.slice(0, 10) + ' 23:59:59', true);
+          if (session === owner && base.total === base.completed) run.baseline = base;
+        } catch { /* 无可信基准时仅按逐任务回执核对。 */ }
+        if (run !== rush || owner !== session || rushStopRequested) return;
+        if (!run.baseline) rushLog('平台统计基准不可用或存在历史未完成任务，仅按任务明细核对', 'warn');
+      }
       const workers = Math.max(1, rush.takeConcurrency);
       await Promise.all(Array.from({length: workers}, () => rushTakeWorker()));
     } finally {
@@ -1167,7 +1374,8 @@ export function createTaskPlatform({primary = false} = {}) {
   async function rushSubmitOne(task) {
     const out = {taskId: task.id, pageList: task.pageList.slice(), pages: [], taskComplete: false};
     try {
-      if (rush.pageParallel && out.pageList.length > 1) {
+      // 首轮超时后逐页重试，避免再次同时上传多份大请求。
+      if (rush.pageParallel && !rushRetry.has(task.id) && !rush.requeued.has(task.id) && out.pageList.length > 1) {
         // V11.16：同步 map 保证请求按 page 1→2→3 先后发出；任一页 task complete 立即收工，
         // 不再用 allSettled 等最慢/超时的那一页（原来一个 8s 超时页会把整个任务拖满 8s，
         // 白占 submitConcurrency 名额）。剩余请求在后台自然结束，不产生未处理拒绝。
@@ -1205,6 +1413,8 @@ export function createTaskPlatform({primary = false} = {}) {
       if (out.taskComplete) {
         completedTaskIds.add(task.id);
         rushRetry.delete(task.id);
+        rush.blocked.delete(task.id);
+        rush.requeued.delete(task.id);
         rush.timeoutStreak = 0;
         rush.completed++;
         rushLog(`任务 ${task.id} 提交完成，累计完成 ${rush.completed} 个`, 'ok');
@@ -1224,6 +1434,7 @@ export function createTaskPlatform({primary = false} = {}) {
   function rushDispatch() {
     // 停止后不再派发新提交，剩余任务由 drain 独占收尾。
     if (!rush.running || rushStopRequested) return;
+    rushQueue.sort((a, b) => deadlineOf(a) - deadlineOf(b));
     while (rush.running && rushActive.size < rush.submitConcurrency) {
       const idx = rushQueue.findIndex((t) => !completedTaskIds.has(t.id) && !rushDiscarded.has(t.id) && !rushActive.has(t.id));
       if (idx < 0) break;
@@ -1251,6 +1462,9 @@ export function createTaskPlatform({primary = false} = {}) {
         // V11.11：收到停止指令后，只等已在途的提交跑完，剩余任务交给 drain。
         if (rushStopRequested ? rushActive.size === 0
           : (rushTakeDone && rushPendingCount() === 0)) break;
+        if (!rushStopRequested && rushDiscarded.size && !rush.checking && Date.now() >= rush.nextCheck) {
+          void reconcileRush(rush);
+        }
         await rushWaitEvent(250); // 兜底心跳；正常路径全部由 rushNotify 立即唤醒
         rushDispatch();
       }
@@ -1334,7 +1548,7 @@ export function createTaskPlatform({primary = false} = {}) {
     const code = String(envelope?.res?.code);
     if (code !== '200') {
       const desc = envelope?.res?.desc;
-      if (code === '300' && typeof desc === 'string' && /频繁|frequent|fast/i.test(desc)) {
+      if (code === '300' && typeof desc === 'string' && /[频頻]繁|frequent|fast/i.test(desc)) {
         fail('TASK_QUERY_TOO_FAST', 429, desc);
       }
       const c = typeof desc === 'string' && desc

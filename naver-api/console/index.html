@@ -435,7 +435,7 @@ function renderTask(){
       <div style="width:150px"><label>提交并发（狂抢）</label><input id="rushConcurrency" type="number" min="1" max="20" value="10" title="同时提交的任务数，默认与在途上限 10 一致，可调 1~20"></div>
       <div style="align-self:end"><label style="display:flex;align-items:center;gap:6px;white-space:nowrap;margin-bottom:8px"><input type="checkbox" id="rushPageParallel" checked style="width:auto"> 多页并发加速</label></div>
       <div style="align-self:end"><button class="btn" id="autoStartBtn">启动自动循环</button> <button class="btn ghost" id="autoStopBtn">停止</button> <button class="btn" id="rushStartBtn">⚡ 狂抢任务</button></div>
-      <span class="muted">自动循环：领任务 → 刷新列表 → 逐项提交；狂抢任务：领取线程并发抢任务与提交同时进行，<b>先领取的任务优先提交</b>，在途任务达到设定上限（默认 10 个）时等待提交减少再继续抢；在途上限、领取线程、提交并发均可调（1~20），多页并发加速让同一任务多个页面一次提交。目标 0 表示一直循环</span></div>
+      <span class="muted">自动循环：领任务 → 刷新列表 → 逐项提交；狂抢任务：领取线程并发抢任务与提交同时进行，<b>待提交任务按截止时间优先</b>，实际在途上限不超过提交并发，提交未确认时暂停补领，领取结果不明时需人工核对；在途上限、领取线程、提交并发均可调（1~20），多页并发加速让同一任务多个页面一次提交。目标 0 表示一直循环</span></div>
       <div id="autoProgress" style="margin-top:14px"></div>
       <div id="rushProgress" style="margin-top:14px"></div>
     </div>
@@ -702,20 +702,20 @@ function paintRush(s){
   const sm=s.submit||{};
   const chain=sm.count
     ?'平均 '+Math.round(sm.avgRequestMs||0)+'ms / 峰值 '+Math.round(sm.maxRequestMs||0)+'ms · '+Math.round((sm.avgBytes||0)/1024)+'KB/次'+(sm.timeouts?' · 超时 '+sm.timeouts+' 次':'')
-      +(sm.retried?' · 重试 '+sm.retried+' 次':'')+(sm.discarded?' · 放弃 '+sm.discarded+' 个':'')
+      +(sm.retried?' · 重试 '+sm.retried+' 次':'')+(sm.discarded?' · 累计转核对 '+sm.discarded+' 个':'')
     :'暂无提交记录';
   box.innerHTML='<div class="grid">'
     +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
     +'<div class="stat"><div class="k">已领取未完成 / 上限</div><div class="v">'+pending+' / '+s.maxPending+'</div></div>'
     +'<div class="stat"><div class="k">领取线程 / 正在领取</div><div class="v">'+(s.takeConcurrency||1)+' / '+taking+'（可同时在飞 '+(s.takeLimit||1)+'）</div></div>'
     +'<div class="stat"><div class="k">并发提交 / 上限</div><div class="v">'+(s.submitting?s.submitting.length:0)+' / '+(s.submitConcurrency||s.maxPending)+'</div></div>'
-    +'<div class="stat"><div class="k">提交加速</div><div class="v" style="font-size:13px">'+(s.pageParallel?'多页并发 · 先领先提交':'逐页串行 · 先领先提交')+'</div></div>'
+    +'<div class="stat"><div class="k">提交加速</div><div class="v" style="font-size:13px">'+(s.pageParallel?'多页并发 · 截止时间优先':'逐页串行 · 截止时间优先')+'</div></div>'
     +'<div class="stat"><div class="k">提交链路（官方往返）</div><div class="v" style="font-size:13px">'+chain+'</div></div>'
     +'<div class="stat"><div class="k">已领取 / 完成 / 失败</div><div class="v">'+s.taken+' / '+s.completed+' / '+s.failed+'</div></div>'
     +'<div class="stat"><div class="k">完成目标</div><div class="v">'+target+'</div></div>'
     +'<div style="margin-top:10px">'+wait+'</div>'
-    +'<div class="muted" style="margin-top:8px;word-break:break-all">排队待提交 '+(s.queued||0)+' 个 · 重试中 '+(s.retrying||0)+' 个 · 重试耗尽或待核对 '+(s.discarded||0)+' 个</div>'
-    +'<div class="muted" style="margin-top:4px;word-break:break-all">提交队列（先领先提交）：'+((s.queue&&s.queue.length)?esc(s.queue.join(' → ')):'空')+'</div>'
+    +'<div class="muted" style="margin-top:8px;word-break:break-all">排队待提交 '+(s.queued||0)+' 个 · 重试中 '+(s.retrying||0)+' 个 · 待核对 '+(s.discarded||0)+' 个 · 统计补记 '+(s.statsCredited||0)+' 个 · 截止未完成或取消 '+(s.closed||0)+' 个</div>'
+    +'<div class="muted" style="margin-top:4px;word-break:break-all">提交队列（截止时间优先）：'+((s.queue&&s.queue.length)?esc(s.queue.join(' → ')):'空')+'</div>'
     +'<div class="muted" style="margin-top:4px">领取请求累计 '+(s.takeCalls||0)+' 次（失败 '+(s.takeFails||0)+' 次）· 失败立即重试</div>'
     +'<div class="muted" style="margin-top:4px">流水线：领取线程全速循环抢单 → 抢到立刻入队并行提交 → 两边同时运行；在途上限 = 已领取未完成 + 正在领取，首次提交超时即暂停领取，未确认任务不自动释放名额</div>'
     +'<div style="margin-top:10px;max-height:200px;overflow:auto">'+logs+'</div>';
@@ -753,7 +753,7 @@ async function startRush(){
   const pageParallel=$('rushPageParallel').checked;
   const btn=$('rushStartBtn');btn.disabled=true;btn.textContent='启动中...';
   try{await api('/task/rush/start',{method:'POST',body:JSON.stringify({target,intervalMs,maxPending,takeConcurrency,submitConcurrency,pageParallel})});
-    rushWasRunning=true;taskLog('狂抢任务已启动：先领先提交，领取 '+takeConcurrency+' 线程，提交并发 '+submitConcurrency+' 个'+(pageParallel?'，多页并发加速':'')+'，在途上限 '+maxPending+' 个');toast('狂抢任务已启动');pollAuto();
+    rushWasRunning=true;taskLog('狂抢任务已启动：截止时间优先，领取 '+takeConcurrency+' 线程，提交并发 '+submitConcurrency+' 个'+(pageParallel?'，多页并发加速':'')+'，在途上限 '+maxPending+' 个');toast('狂抢任务已启动');pollAuto();
   }catch(e){taskLog('启动狂抢任务失败：'+e.message,'err');toast('启动失败：'+e.message);}
   finally{btn.disabled=Boolean(rushWasRunning);btn.textContent='⚡ 狂抢任务';}
 }
