@@ -103,20 +103,20 @@ async function platformRequest(path, {method = 'GET', token, body, headers: extr
   const headers = {accept: 'application/json', ...(extraHeaders || {})};
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (token) headers.authorization = `Bearer ${token}`;
-  let response;
+  let text;
   try {
-    response = await undiciFetch(BASE + path, {
+    const response = await undiciFetch(BASE + path, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       dispatcher: pool === 'submit' ? submitDispatcher() : dispatcher(),
       signal: AbortSignal.timeout(timeout),
     });
+    text = await response.text();
   } catch (e) {
     if (e?.name === 'TimeoutError' || e?.name === 'AbortError') fail('TASK_TIMEOUT', 504);
     fail('TASK_NETWORK', 502);
   }
-  const text = await response.text();
   let envelope;
   try { envelope = JSON.parse(text); } catch { fail('TASK_BAD_RESPONSE', 502); }
   // 该平台失败时 HTTP 仍是 200，必须靠 res.code 判断。
@@ -814,6 +814,7 @@ let rush = {
 };
 // V11.16：提交失败不再永久放弃，改为有界重试回队头（老任务优先于新抢的），
 // 避免官方偶发超时后任务永远挂在任务表里、越堆越多。
+const RUSH_TIMEOUT_LIMIT = 3;
 const RUSH_MAX_SUBMIT_RETRIES = 3;
 const RUSH_RETRY_GAP_MS = 300;
 // V11.19：领取失败不再指数退避（空任务/瞬时错误立刻重发下一次），仅当一轮请求快到没有产生
@@ -821,6 +822,7 @@ const RUSH_RETRY_GAP_MS = 300;
 const RUSH_TAKE_MIN_LOOP_MS = 40;
 let rushStopRequested = false;
 let rushTakeDone = false;
+let rushTaking;
 let rushDiscarded = new Set(); // 重试次数用尽、本轮放弃的任务 ID
 let rushRetry = new Map();     // taskId -> 已重试次数
 let rushRetryTimers = new Set(); // 待回队的重试定时器，停止时统一取消
@@ -890,7 +892,23 @@ function waitRush(ms) {
 
 // V11.16：提交失败/未完成时按次数退避重试，重试任务插到队头（先领先提交），
 // 用尽次数才真正放弃。定时器不阻塞事件循环，停止时由 rushStop 统一取消。
-function rushFailTask(task, reason) {
+// 暂停只拦截新领取，不清空已领取任务，也不取消在途请求。
+function pauseTaking(reason) {
+  if (rush.pauseReason === reason) return;
+  rush.pauseReason = reason;
+  rushLog('暂停领取：' + reason, 'warn');
+}
+
+function rushFailTask(task, reason, timedOut = false) {
+  if (rushStopRequested) return;
+  rush.timeoutStreak = timedOut ? rush.timeoutStreak + 1 : 0;
+  if (timedOut && !rushDiscarded.size) {
+    if (rush.timeoutStreak === RUSH_TIMEOUT_LIMIT) {
+      pauseTaking('连续 3 次提交超时，保持暂停直到已领任务全部确认');
+    } else if (!rush.pauseReason) {
+      pauseTaking('提交超时，等待已领任务全部确认');
+    }
+  }
   const n = (rushRetry.get(task.id) || 0) + 1;
   rush.failed++;
   if (n <= RUSH_MAX_SUBMIT_RETRIES && rush.running && !rushStopRequested) {
@@ -909,9 +927,11 @@ function rushFailTask(task, reason) {
     }, RUSH_RETRY_GAP_MS * n);
     rushRetryTimers.add(timer);
   } else {
+    rushRetry.delete(task.id);
     rushDiscarded.add(task.id);
+    pauseTaking('重试耗尽仍未确认，请停止收尾并核对平台任务表');
     submitMetrics.discarded++;
-    rushLog(`任务 ${task.id} ${reason}，已重试 ${RUSH_MAX_SUBMIT_RETRIES} 次仍失败，放弃`, 'err');
+    rushLog(`任务 ${task.id} ${reason}，已重试 ${RUSH_MAX_SUBMIT_RETRIES} 次仍失败，保留为待核对任务`, 'err');
   }
 }
 
@@ -931,11 +951,13 @@ export function rushStatus() {
     completed: rush.completed,
     failed: rush.failed,
     taken: rush.taken,
-    pending: rushPendingCount(),
+    pending: rushPendingCount() + (rush.running && !rushStopRequested ? rushDiscarded.size : 0),
+    pauseReason: rush.running && !rushStopRequested ? rush.pauseReason : '',
+    timeoutStreak: rush.timeoutStreak || 0,
     submitting: rush.submitting.slice(),
     queue: rushQueue.slice(0, 20).map((t) => t.id),
     queued: rushQueue.length,
-    retrying: rushRetry.size,
+    retrying: rushRetryPending,
     discarded: rushDiscarded.size,
     waiting: rush.waiting,
     current: rush.current,
@@ -960,6 +982,7 @@ export function rushStart({target = 0, intervalMs = 0, maxPending = RUSH_DEFAULT
   const concurrency = submitConcurrency || maxPending; // 0 / 未传 = 与在途上限一致
   rush = {
     running: true, target, intervalMs, maxPending, takeConcurrency: takeThreads,
+    timeoutStreak: 0, pauseReason: '',
     submitConcurrency: concurrency, pageParallel: Boolean(pageParallel),
     completed: 0, failed: 0, taken: 0, pending: 0,
     submitting: [], queue: [], waiting: false, current: null, logs: [],
@@ -979,6 +1002,7 @@ export function rushStart({target = 0, intervalMs = 0, maxPending = RUSH_DEFAULT
   rushTakeReserved = 0;
   // session.tasks 是 unshift 顺序（新领的在前），倒序即为"先领取的在前"，保证 FIFO 提交。
   rushQueue = session.tasks.slice().reverse().filter((t) => !completedTaskIds.has(t.id));
+  if (rushQueue.length) pauseTaking('优先处理已有任务');
   rush.pending = rushPendingCount();
   rushLog(`狂抢任务已启动：领取 ${takeThreads} 线程全速循环抢单、抢到即派发提交，提交并发 ${concurrency} 个` + (rush.pageParallel ? '，多页并发加速' : '')
     + `，在途上限 ${maxPending} 个（已领取未完成 + 正在领取，达上限暂停领取、提交腾出名额立刻补位）`
@@ -1004,22 +1028,30 @@ export function rushStop({roundRobinRetry} = {}) {
   rushTakeReserved = 0;
   rushLog('收到停止指令：不再领取新任务，剩余任务按领取时间早优先收尾提交', 'warn');
   // 已在提交的并发任务先跑完，drain 再以官方任务表为准收尾，避免重复提交。
-  startDrain('rush', () => Promise.allSettled([...rushActive.values()]));
+  startDrain('rush', () => Promise.allSettled([rushTaking, ...rushActive.values()]));
   rushNotify();
   return rushStatus();
 }
 
 // 领取侧 worker：每个线程独立全速抢任务，共享在途名额池 pending + taking <= maxPending。
 // 发出请求前先预约一个名额，返回后预约转为已领取任务入队并立即派发提交，因此 N 个线程
-// 同时抢也不会突破 maxPending；只要还有名额就一直循环请求（除了用户设置的上限不设别的刹车）。
+// 同时抢也不会突破 maxPending；保护暂停期间不发起新请求。
 async function rushTakeWorker() {
   while (!rushShouldStopTaking()) {
     const pending = rushPendingCount();
     const reserved = rushTakeReserved;
     const total = pending + reserved; // 已领取未完成 + 正在领取，共享同一个上限池
     rush.pending = pending;
-    // V11.19：唯一暂停条件 = 名额池已满。已领取任务会立刻被提交池并行消费，
-    // 名额一释放 rushNotify 立即唤醒这里继续下一轮抢单。
+    if (rush.pauseReason) {
+      if (total || rushDiscarded.size) {
+        rush.waiting = true;
+        await rushWaitEvent(500);
+        continue;
+      }
+      rush.pauseReason = '';
+      rush.timeoutStreak = 0;
+      rushLog('已领任务全部确认，恢复领取', 'ok');
+    }
     if (total >= rush.maxPending) {
       if (!rush.waiting) {
         rushLog(`已领取 ${pending} 个 + 正在领取 ${reserved} 个已达在途上限 ${rush.maxPending}，暂停抢任务，等待并行提交消耗后继续`, 'warn');
@@ -1050,7 +1082,11 @@ async function rushTakeWorker() {
     rushReleaseReserved(); // 预约转成实际入队任务（紧接着入队，同一个同步块内完成）
     // 新领取的任务排到队尾：提交侧永远从队头取"最早领取"的任务。
     const task = session.tasks.find((t) => t.id === taken.task.taskId);
-    if (!rushStopRequested && task && !rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.push(task);
+    if (!rushStopRequested && !task) {
+      rushDiscarded.add(taken.task.taskId);
+      pauseTaking('已领取任务未入队，请停止收尾并核对平台任务表');
+    }
+    if (!rushStopRequested && task && !completedTaskIds.has(task.id) && !rushDiscarded.has(task.id) && !rushRetry.has(task.id) && !rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.push(task);
     rush.taken++;
     rush.pending = rushPendingCount();
     rushLog(`抢到任务 ${taken.task.taskId}（累计领取 ${rush.taken}，已领取未完成 ${rush.pending}/${rush.maxPending}，正在领取 ${rushTakeReserved}，排队第 ${rushQueue.length} 位提交）`);
@@ -1095,7 +1131,7 @@ async function rushSubmitOne(task) {
             if (x.ok) {
               out.pages.push(x.r);
               if (x.r.taskComplete) { done = true; resolve(); return; }
-            } else if (!firstError) firstError = x.e;
+            } else if (!firstError || x.e?.code === 'TASK_TIMEOUT') firstError = x.e;
             if (--left === 0) { done = true; resolve(); }
           });
         }
@@ -1115,13 +1151,14 @@ async function rushSubmitOne(task) {
     if (out.taskComplete) {
       completedTaskIds.add(task.id);
       rushRetry.delete(task.id);
+      rush.timeoutStreak = 0;
       rush.completed++;
       rushLog(`任务 ${task.id} 提交完成，累计完成 ${rush.completed} 个`, 'ok');
     } else {
       rushFailTask(task, '未提交完成');
     }
   } catch (e) {
-    rushFailTask(task, '提交异常：' + (e?.detail || e?.code || e?.message || String(e)));
+    rushFailTask(task, '提交异常：' + (e?.detail || e?.code || e?.message || String(e)), e?.code === 'TASK_TIMEOUT');
   } finally {
     rush.pending = rushPendingCount();
   }
@@ -1159,7 +1196,7 @@ async function rushSubmitLoop() {
     while (rush.running) {
       // V11.11：收到停止指令后，只等已在途的提交跑完，剩余任务交给 drain。
       if (rushStopRequested ? rushActive.size === 0
-        : (rushTakeDone && rushQueue.length === 0 && rushActive.size === 0)) break;
+        : (rushTakeDone && rushPendingCount() === 0)) break;
       await rushWaitEvent(250); // 兜底心跳；正常路径全部由 rushNotify 立即唤醒
       rushDispatch();
     }
@@ -1174,7 +1211,8 @@ async function rushSubmitLoop() {
 
 async function rushLoop() {
   try {
-    await Promise.all([rushTakeLoop(), rushSubmitLoop()]);
+    rushTaking = rushTakeLoop();
+    await Promise.all([rushTaking, rushSubmitLoop()]);
   } catch (e) {
     rushLog('狂抢任务异常：' + (e?.message || String(e)), 'err');
   } finally {

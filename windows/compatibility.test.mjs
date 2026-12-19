@@ -102,7 +102,7 @@ test('V11.8 rush mode: FIFO submission, event-driven pool, multi-page parallel a
   const tp = read('naver-api/src/task-platform.mjs');
   assert(tp.includes('export function rushStart') && tp.includes('export function rushStop') && tp.includes('export function rushStatus'), 'rush engine');
   assert(tp.includes('RUSH_DEFAULT_MAX_PENDING = 10'), 'default in-flight cap is 10');
-  assert(tp.includes('rushTakeLoop') && tp.includes('rushSubmitLoop') && tp.includes('Promise.all([rushTakeLoop(), rushSubmitLoop()])'), 'taking and submitting are parallel loops');
+  assert(tp.includes('rushTaking = rushTakeLoop()') && tp.includes('Promise.all([rushTaking, rushSubmitLoop()])'), 'taking and submitting are parallel loops');
   assert(tp.includes('rushQueue') && tp.includes('rushDispatch') && tp.includes('rushWaitEvent') && tp.includes('rushNotify'), 'FIFO queue with event-driven worker pool');
   assert(tp.includes('rushActive.size < rush.submitConcurrency'), 'submission concurrency is independently configurable');
   assert(tp.includes('rushTakeWorker') && tp.includes('rushTakeReserved'), 'taking thread pool reserves in-flight slots');
@@ -313,7 +313,7 @@ test('V11.16 submit throughput: bounded retries, fast page completion', () => {
   assert(tp.includes('RUSH_RETRY_GAP_MS * n'), 'retry delay backs off with attempt count');
   assert(tp.includes('const settled = out.pageList.map') && tp.includes('x.r.taskComplete) { done = true; resolve(); return; }'),
     'a task finishes as soon as any page reports task complete');
-  assert(tp.includes('queued: rushQueue.length') && tp.includes('retrying: rushRetry.size'), 'status exposes queue and retry counts');
+  assert(tp.includes('queued: rushQueue.length') && tp.includes('retrying: rushRetryPending'), 'status exposes queue and retry counts');
   const c = read('naver-api/console/index.html');
   assert(c.includes('排队待提交') && c.includes('重试中') && c.includes('sm.retried'), 'console shows queue, retries and discards');
 });
