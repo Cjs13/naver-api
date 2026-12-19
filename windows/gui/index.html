@@ -132,8 +132,8 @@ html.modal-open,body.modal-open{overflow:hidden}
     <div class="oprow divided">
       <button class="op-blue" id="autoStartAllBtn">▶ 开启自动循环</button>
       <button class="danger" id="autoStopAllBtn">■ 停止自动循环</button>
-      <button class="op-green op-gap" id="rushStartAllBtn">⚡ 开启狂抢任务</button>
-      <button class="danger" id="rushStopAllBtn">■ 停止狂抢任务</button>
+      <button class="op-green op-gap" id="rushStartAllBtn" style="display:none">⚡ 开启狂抢任务</button>
+      <button class="danger" id="rushStopAllBtn" style="display:none">■ 停止狂抢任务</button>
     </div>
     <div class="oprow">
       <button class="ghost" id="settingsBtn">接口设置</button>
@@ -691,14 +691,14 @@ async function renderSettingsPanel(c){
 }
 // ---- 弹窗 2：定时任务（自动循环 / 狂抢任务 勾选二选一）----
 async function renderSchedulerPanel(c){
-  const s=c.scheduler||{},mode=s.mode||'auto';
+  const s=c.scheduler||{};
   $('panelBody').innerHTML=
     '<div class="psec"><h4>定时任务（由各实例服务进程自动执行，控制台关闭也生效）</h4>'+
     '<label class="chk"><input type="checkbox" id="scEnabled" '+(s.enabled?'checked':'')+'> 启用定时任务</label>'+
     '<div class="hint" style="margin-top:10px">控制对象（勾选其一，二选一）：</div>'+
     '<div class="row" style="margin-top:6px">'+
-      '<label class="chk"><input type="checkbox" id="scModeAuto" '+(mode==='auto'?'checked':'')+'> 启动自动循环</label>'+
-      '<label class="chk"><input type="checkbox" id="scModeRush" '+(mode==='rush'?'checked':'')+'> 狂抢任务</label>'+
+      '<label class="chk"><input type="checkbox" id="scModeAuto" checked> 启动自动循环</label>'+
+      '<label class="chk" style="display:none"><input type="checkbox" id="scModeRush"> 狂抢任务</label>'+
     '</div>'+
     '<div class="pgrid" style="margin-top:14px">'+
       '<div class="field"><label>启动时间（年月日时分）</label><input id="scStart" type="datetime-local" step="60" value="'+esc(s.startTime||'')+'"></div>'+
@@ -717,8 +717,8 @@ async function renderSchedulerPanel(c){
     '<div class="psec"><h4>运行状态与调度日志</h4><div id="scStatus"><span class="hint">加载中...</span></div></div>';
   // V11.14：控制对象二选一，狂抢模式才展示在途上限 / 领取线程 / 提交并发。
   const syncScMode=()=>{$('scRushFields').style.display=$('scModeRush').checked?'':'none';};
-  $('scModeAuto').onchange=()=>{$('scModeRush').checked=!$('scModeAuto').checked;syncScMode();};
-  $('scModeRush').onchange=()=>{$('scModeAuto').checked=!$('scModeRush').checked;syncScMode();};
+  $('scModeAuto').onchange=()=>{$('scModeAuto').checked=true;$('scModeRush').checked=false;syncScMode();};
+  $('scModeRush').onchange=()=>{$('scModeAuto').checked=true;$('scModeRush').checked=false;syncScMode();};
   syncScMode();
   $('scSave').onclick=async()=>{
     let start=$('scStart').value.slice(0,16),stop=$('scStop').value.slice(0,16);

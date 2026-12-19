@@ -394,7 +394,7 @@ function renderTask(){
       <div style="width:150px"><label>领取线程（狂抢）</label><input id="rushTakeConcurrency" type="number" min="1" max="20" value="1" title="同时抢任务的线程数，默认 1，可调 1~20；在途上限由左侧「在途上限」控制"></div>
       <div style="width:150px"><label>提交并发（狂抢）</label><input id="rushConcurrency" type="number" min="1" max="20" value="10" title="同时提交的任务数，默认与在途上限 10 一致，可调 1~20"></div>
       <div style="align-self:end"><label style="display:flex;align-items:center;gap:6px;white-space:nowrap;margin-bottom:8px"><input type="checkbox" id="rushPageParallel" checked style="width:auto"> 多页并发加速</label></div>
-      <div style="align-self:end"><button class="btn" id="autoStartBtn">启动自动循环</button> <button class="btn ghost" id="autoStopBtn">停止</button> <button class="btn" id="rushStartBtn">⚡ 狂抢任务</button></div>
+      <div style="align-self:end"><button class="btn" id="autoStartBtn">启动自动循环</button> <button class="btn ghost" id="autoStopBtn">停止</button> <button class="btn" id="rushStartBtn" style="display:none">⚡ 狂抢任务</button></div>
       <span class="muted">自动循环：领任务 → 刷新列表 → 逐项提交；狂抢任务：领取线程并发抢任务与提交同时进行，<b>先领取的任务优先提交</b>，在途任务达到设定上限（默认 10 个）时等待提交减少再继续抢；在途上限、领取线程、提交并发均可调（1~20），多页并发加速让同一任务多个页面一次提交。目标 0 表示一直循环</span></div>
       <div id="autoProgress" style="margin-top:14px"></div>
       <div id="rushProgress" style="margin-top:14px"></div>
