@@ -1,0 +1,9 @@
+node_modules/
+.windows/
+**/private-*
+**/.runtime/
+**/.env
+**/dist/
+**/ui-dist/
+
+._*

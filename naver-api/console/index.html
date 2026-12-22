@@ -1,0 +1,1180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Naver API 控制台</title>
+<style>
+:root{--bg:#f5f7fa;--card:#fff;--text:#1f2937;--muted:#6b7280;--line:#e5e7eb;--brand:#2563eb;--brand2:#1e40af;--ok:#059669;--warn:#d97706;--err:#dc2626;--sidebar:#111827}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);font-size:14px}
+button,input,textarea,select{font:inherit}
+.login{max-width:420px;margin:12vh auto;background:var(--card);padding:32px;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.08)}
+.login h1{margin:0 0 6px;font-size:22px}
+.login p{color:var(--muted);margin:0 0 22px;line-height:1.6}
+.layout{display:flex;height:100vh;overflow:hidden}
+.sidebar{width:220px;background:var(--sidebar);color:#d1d5db;flex:none;padding:22px 14px;height:100vh;overflow:hidden;position:relative}
+.sidebar .logo{display:flex;align-items:center;gap:10px;color:#fff;font-weight:700;font-size:17px;padding:0 10px 20px;letter-spacing:.3px}
+.sidebar .logo img{width:40px;height:40px;border-radius:10px;object-fit:contain;background:#fff;flex:none}
+.login .brand{display:flex;align-items:center;gap:12px;margin:0 0 12px}
+.login .brand img{width:52px;height:52px;border-radius:12px;object-fit:contain;background:#fff;flex:none}
+.login .brand h1{margin:0;font-size:22px}
+.sidebar button{display:block;width:100%;text-align:left;background:transparent;border:0;color:#d1d5db;padding:11px 12px;border-radius:8px;cursor:pointer;margin-bottom:4px}
+.sidebar button:hover{background:#1f2937;color:#fff}
+.sidebar button.active{background:var(--brand);color:#fff}
+.sidebar .foot{position:absolute;bottom:18px;font-size:11px;color:#6b7280;padding:0 12px}
+/* V11.12：左侧导航固定不滚动，只有右侧内容区滚动 */
+.main{flex:1;padding:28px 34px;max-width:1180px;height:100vh;overflow-y:auto;overflow-x:hidden}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
+.head h2{margin:0;font-size:22px}
+.head .sub{color:var(--muted);font-size:12px;margin-top:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px}
+.card h3{margin:0 0 14px;font-size:15px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+.stat .k{color:var(--muted);font-size:12px}
+.stat .v{font-size:26px;font-weight:700;margin-top:6px}
+label{display:block;font-size:12px;color:var(--muted);margin:12px 0 6px}
+input,textarea,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--text)}
+textarea{font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.5;resize:vertical}
+input:focus,textarea:focus,select:focus{outline:2px solid #bfdbfe;border-color:var(--brand)}
+.btn{background:var(--brand);color:#fff;border:0;border-radius:8px;padding:10px 18px;cursor:pointer;font-weight:600}
+.btn:hover{background:var(--brand2)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.ghost{background:#eef2ff;color:var(--brand)}
+.btn.danger{background:#fee2e2;color:var(--err)}
+.btn.sm{padding:6px 11px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:12px}
+code{font-family:ui-monospace,Consolas,monospace;background:#f3f4f6;padding:2px 5px;border-radius:4px;font-size:12px}
+pre{background:#111827;color:#e5e7eb;padding:16px;border-radius:10px;overflow:auto;max-height:480px;font-size:12px;line-height:1.55;margin:0}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600}
+.tag.ok{background:#d1fae5;color:var(--ok)}
+.tag.warn{background:#fef3c7;color:var(--warn)}
+.tag.err{background:#fee2e2;color:var(--err)}
+.note{background:#eff6ff;border-left:3px solid var(--brand);padding:10px 14px;border-radius:6px;color:#1e3a8a;font-size:12px;line-height:1.6}
+.muted{color:var(--muted)}
+.toast{position:fixed;right:22px;bottom:22px;background:#111827;color:#fff;padding:12px 18px;border-radius:8px;z-index:9;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.hidden{display:none!important}
+/* 导入 xlsx 账号列表分页 */
+.pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.pager .pinfo{margin-right:auto;color:var(--muted);font-size:12px}
+.pager button{padding:6px 11px;font-size:12px;border:0;border-radius:7px;background:#eef2ff;color:var(--brand);cursor:pointer;font-weight:600}
+.pager button.active{background:var(--brand);color:#fff}
+.pager button:disabled{opacity:.45;cursor:not-allowed}
+.pager .pnum{width:72px;padding:6px 8px;font-size:12px}
+</style>
+</head>
+<body>
+<div id="login" class="login">
+  <div class="brand"><img src="__LOGO__" alt="Naver API"><h1>Naver API 控制台</h1></div>
+  <p>输入管理员 Token。首次启动后可在 <code>__DATA_DIR__/admin-token.txt</code> 找到（当前实例：<code>__INSTANCE__</code>）。</p>
+  <input id="tokenInput" type="password" placeholder="管理员 Token" autocomplete="off">
+  <div class="row" style="margin-top:14px"><button class="btn" id="loginBtn">进入控制台</button></div>
+  <p id="loginErr" class="muted" style="margin-top:12px;color:var(--err)"></p>
+</div>
+<div id="app" class="layout hidden">
+  <aside class="sidebar">
+    <div class="logo"><img src="__LOGO__" alt="Naver API"><span>Naver API</span></div>
+    <button data-tab="task" class="active">任务平台</button>
+    <div class="foot">本地运行 · 127.0.0.1</div>
+  </aside>
+  <main class="main">
+    <div class="head"><div><h2 id="pageTitle">概览</h2><div class="sub" id="pageSub">服务状态与快捷入口</div></div><button class="btn ghost sm" id="logoutBtn">退出</button></div>
+    <div id="content"></div>
+  </main>
+</div>
+<div id="drainNotice" class="hidden" style="position:fixed;right:22px;bottom:76px;z-index:100;max-width:350px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.18);padding:16px 18px">
+  <div style="font-weight:700;margin-bottom:6px">⏳ 停止收尾中</div>
+  <div id="drainNoticeText" style="font-size:13px;line-height:1.6">正在提交已领取的任务…</div>
+  <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="drainRoundRobin" checked style="width:auto"> 轮循重试</label>
+  <div class="muted" style="font-size:12px;margin-top:6px">取消勾选后，一直失败的任务不再轮循重试。提示不阻塞操作，提交完自动关闭。</div>
+</div>
+<script>
+const TKEY='naver_api_admin_token';
+// 服务端在本页注入了当前实例的管理员 Token，打开即自动登录，无需手动粘贴。
+const AUTO_TOKEN='__AUTOTOKEN__';
+// 服务端用 replaceAll 把 __AUTOTOKEN__ 换成真 Token（43 位 base64url），这里用长度判断注入是否成功。
+// 从总控台打开不设 Token 门槛：只要本页拿到注入的 Token 就无条件自动登录，
+// 不再因为「之前点过退出登录」而弹框要求手动输入。打开即可操作。
+if(AUTO_TOKEN && AUTO_TOKEN.length>20){
+  localStorage.setItem(TKEY,AUTO_TOKEN);
+}
+let token=localStorage.getItem(TKEY)||'';
+let current='task';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(path,options={}){
+  const headers={'Authorization':'Bearer '+token,...(options.headers||{})};
+  // 只有在确实带请求体时才声明 JSON，否则 Fastify 解析空 body 会报 INVALID_REQUEST。
+  if(options.body!==undefined&&options.body!==null&&!Object.keys(headers).some(h=>h.toLowerCase()==='content-type'))headers['Content-Type']='application/json';
+  const res=await fetch('/api'+path,{...options,headers});
+  let body={};try{body=await res.json();}catch{}
+  if(!res.ok)throw new Error(body.error?.message||body.error?.code||('HTTP '+res.status));
+  return body;
+}
+function toast(msg){const el=document.createElement('div');el.className='toast';el.textContent=msg;document.body.appendChild(el);setTimeout(()=>el.remove(),2200);}
+
+$('loginBtn').onclick=async()=>{
+  token=$('tokenInput').value.trim();$('loginErr').textContent='';
+  try{await api('/login');localStorage.setItem(TKEY,token);$('login').classList.add('hidden');$('app').classList.remove('hidden');render();}
+  catch(e){$('loginErr').textContent='Token 无效：'+e.message;}
+};
+$('tokenInput').addEventListener('keydown',e=>{if(e.key==='Enter')$('loginBtn').click();});
+$('logoutBtn').onclick=()=>{localStorage.removeItem(TKEY);token='';$('app').classList.add('hidden');$('login').classList.remove('hidden');};
+document.querySelectorAll('.sidebar button[data-tab]').forEach(b=>b.onclick=()=>{
+  current=b.dataset.tab;
+  document.querySelectorAll('.sidebar button[data-tab]').forEach(x=>x.classList.toggle('active',x===b));
+  render();
+});
+
+const titles={overview:['概览','服务状态与快捷入口'],debug:['快速调试','直接调用搜索接口并查看返回'],logs:['调用日志','最近 200 条请求记录'],settings:['接口设置','会话、缓存与限流'],task:['任务平台','登录 → 领任务 → 逐页提交'],batch:['批量查询','导入 xlsx 账号 → 逐账号登录查询已完成数 → 导出 xlsx'],system:['系统设置','定时任务：自动循环启停（指定日期时间） + 每日批量查询导出'],multisync:['多实例同步','一次配置同步全部实例 / 导入 xlsx 账号一键登录全部实例'],docs:['接口文档','端点、参数与调用示例']};
+
+function render(){
+  const [t,s]=titles[current];$('pageTitle').textContent=t;$('pageSub').textContent=s;
+  ({overview:renderOverview,debug:renderDebug,logs:renderLogs,settings:renderSettings,task:renderTask,batch:renderBatch,system:renderSystem,multisync:renderMultiSync,docs:renderDocs})[current]();
+}
+
+async function renderOverview(){
+  $('content').innerHTML='<div class="muted">加载中...</div>';
+  try{
+    const o=await api('/overview');
+    $('content').innerHTML=`
+      <div class="grid">
+        <div class="stat"><div class="k">当前实例</div><div class="v" style="font-size:19px">${esc(o.instance||'-')}</div></div>
+        <div class="stat"><div class="k">累计调用</div><div class="v">${o.totalCalls}</div></div>
+        <div class="stat"><div class="k">缓存搜索</div><div class="v">${o.searches}</div></div>
+        <div class="stat"><div class="k">数据模式</div><div class="v" style="font-size:19px">${o.demo?'<span class="tag warn">演示数据</span>':'<span class="tag ok">实时采集</span>'}</div></div>
+      </div>
+      <div class="card" style="margin-top:18px"><h3>会话状态</h3>
+        <p>${o.sessionReady?'<span class="tag ok">已配置</span>':'<span class="tag warn">未配置</span>'} <span class="muted">传输层：${esc(o.transport)}</span></p>
+        ${o.sessionReady?'':'<div class="note">实时采集需要先在总控台「接口设置」里写入 Naver 搜索页请求头（Cookie / User-Agent / X-NStore-PageSession-Id）。想先体验接口，可在总控台开启演示数据模式。</div>'}
+      </div>
+      <div class="card"><h3>快速接入</h3>
+        <p class="muted" style="margin-bottom:10px">无需创建 API Key，直接用管理员 Token 调用即可；控制台已自动注入当前实例的 Token。</p>
+        <pre>curl -H "Authorization: Bearer &lt;管理员 Token&gt;" \\
+  -H "Content-Type: application/json" \\
+  -d '{"query":"无线耳机"}' \\
+  http://127.0.0.1:${o.port}/v1/search</pre>
+        <div class="row" style="margin-top:14px"><button class="btn" onclick="document.querySelector('[data-tab=task]').click()">进入任务平台</button></div>
+      </div>`;
+  }catch(e){$('content').innerHTML='<div class="card"><span class="tag err">'+esc(e.message)+'</span></div>';}
+}
+
+function renderDebug(){
+  $('content').innerHTML=`
+    <div class="card"><h3>发起搜索</h3>
+      <div class="row"><div style="flex:2;min-width:220px"><label>关键词</label><input id="q" placeholder="例如：无线耳机"></div>
+      <div style="width:110px"><label>页码</label><input id="pg" value="1" type="number" min="1"></div>
+      <div style="width:160px"><label>调试身份</label><input value="管理员" disabled></div>
+      <div style="align-self:end"><button class="btn" id="sendBtn">发送请求</button></div></div>
+      <div id="debugResult" style="margin-top:18px"></div>
+    </div>`;
+  $('sendBtn').onclick=async()=>{
+    const btn=$('sendBtn');btn.disabled=true;btn.textContent='请求中...';
+    $('debugResult').innerHTML='<div class="muted">请求中...</div>';
+    try{
+      const body={query:$('q').value.trim(),page:Number($('pg').value)||1};
+      const data=await api('/test',{method:'POST',body:JSON.stringify(body)});
+      $('debugResult').innerHTML=`<div class="row" style="margin-bottom:10px"><span class="tag ${data.source==='demo'?'warn':'ok'}">${esc(data.source)}</span><span class="tag ${data.cached?'ok':''}">${data.cached?'缓存命中':'实时结果'}</span><span class="muted">${data.products.length} 件商品 · ${data.transport}</span></div><pre>${esc(JSON.stringify(data,null,2))}</pre>`;
+    }catch(e){$('debugResult').innerHTML='<div class="card"><span class="tag err">'+esc(e.message)+'</span></div>';}
+    finally{btn.disabled=false;btn.textContent='发送请求';}
+  };
+}
+
+async function renderLogs(){
+  $('content').innerHTML='<div class="card"><h3>最近调用</h3><div id="logList"><div class="muted">加载中...</div></div></div>';
+  try{
+    const r=await api('/logs');
+    $('logList').innerHTML=r.logs.length?`<table><thead><tr><th>时间</th><th>方式</th><th>路径</th><th>身份</th><th>状态</th><th>耗时</th></tr></thead><tbody>${r.logs.map(l=>`<tr><td class="muted">${esc(l.at?.slice(11,19))}</td><td>${esc(l.method)}</td><td><code>${esc(l.path)}</code></td><td class="muted">${esc(l.keyName||'-')}</td><td><span class="tag ${l.status<400?'ok':'err'}">${l.status}</span></td><td>${l.durationMs}ms</td></tr>`).join('')}</tbody></table>`:'<div class="muted">暂无调用记录</div>';
+  }catch(e){$('logList').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
+}
+
+const HEADER_ALLOW=/^(accept|accept-encoding|accept-language|content-type|cookie|priority|user-agent|sec-ch-ua(?:-[a-z-]+|-wow64)?|sec-fetch-(dest|mode|site|user)|x-nstore-page-code|x-nstore-pagesession-id)$/;
+const REQUIRED_HEADERS=['cookie','user-agent','x-nstore-pagesession-id'];
+
+function tokenizeCurlArgs(text){
+  const out=[];let cur='';let quote=null;let esc=false;
+  for(const ch of text){
+    if(esc){cur+=ch;esc=false;continue;}
+    if(ch==='\\'&&quote!=="'"){esc=true;continue;}
+    if(quote){if(ch===quote)quote=null;else cur+=ch;continue;}
+    if(ch==="'"||ch==='"'){quote=ch;continue;}
+    if(/\s/.test(ch)){if(cur){out.push(cur);cur='';}continue;}
+    cur+=ch;
+  }
+  if(cur)out.push(cur);
+  return out;
+}
+
+function parseHeadersFromCurl(text){
+  const trimmed=(text||'').trim();
+  // 纯 JSON 对象（本地保存的 headers.json / 直接粘贴 JSON）优先按 JSON 解析。
+  if(trimmed.startsWith('{')){
+    try{
+      const obj=JSON.parse(trimmed);
+      if(obj&&typeof obj==='object'&&!Array.isArray(obj)){
+        const raw={};
+        for(const [k,v] of Object.entries(obj)) raw[String(k).toLowerCase()]=String(v);
+        const alias={'x-shp-page-code':'x-nstore-page-code','x-shp-pagesession-id':'x-nstore-pagesession-id'};
+        for(const [a,b] of Object.entries(alias)) if(raw[a]&&!raw[b]) raw[b]=raw[a];
+        const headers={};
+        for(const [k,v] of Object.entries(raw)) if(HEADER_ALLOW.test(k)) headers[k]=v;
+        const missing=REQUIRED_HEADERS.filter(k=>!headers[k]);
+        return {headers,missing,count:Object.keys(headers).length};
+      }
+    }catch{}
+  }
+  const flat=text.replace(/\\[ \t]*\r?\n[ \t]*/g,' ').replace(/\^\s*\r?\n\s*/g,' ').replace(/`\s*\r?\n\s*/g,' ').replace(/\r?\n/g,' ').trim();
+  const tokens=tokenizeCurlArgs(flat);
+  const raw={};let foundFlag=false;
+  for(let i=0;i<tokens.length;i++){
+    const t=tokens[i].trim();let v=null;
+    if(t==='-H'||t==='--header'){v=tokens[++i];foundFlag=true;}
+    else if(t.startsWith('--header=')){v=t.slice(9);foundFlag=true;}
+    else if(t.startsWith('-H=')){v=t.slice(3);foundFlag=true;}
+    else if(t==='-b'||t==='--cookie'){v=tokens[++i];foundFlag=true;if(v)raw.cookie=v.trim();continue;}
+    else if(t.startsWith('--cookie=')){foundFlag=true;raw.cookie=t.slice(9).trim();continue;}
+    if(!v)continue;
+    const m=/^([^:]+):\s*(.*)$/.exec(v.trim());
+    if(m)raw[m[1].trim().toLowerCase()]=m[2].trim();
+  }
+  if(!foundFlag){
+    for(const line of text.split(/\r?\n/)){
+      const m=/^\s*([A-Za-z0-9-]+)\s*:\s*(.*?)\s*$/.exec(line);
+      if(m)raw[m[1].toLowerCase()]=m[2];
+    }
+  }
+  const alias={'x-shp-page-code':'x-nstore-page-code','x-shp-pagesession-id':'x-nstore-pagesession-id'};
+  for(const [a,b] of Object.entries(alias)) if(raw[a]&&!raw[b]) raw[b]=raw[a];
+  const headers={};
+  for(const [k,v] of Object.entries(raw)) if(HEADER_ALLOW.test(k)) headers[k]=v;
+  const missing=REQUIRED_HEADERS.filter(k=>!headers[k]);
+  return {headers,missing,count:Object.keys(headers).length};
+}
+
+async function renderSettings(){
+  $('content').innerHTML='<div class="card"><h3>接口设置</h3><div id="settingForm"><div class="muted">加载中...</div></div></div>';
+  try{
+    const [s,sh]=await Promise.all([api('/settings'),api('/shared-headers')]);
+    const sharedState=sh.enabled
+      ? `<span class="tag ok">已启用共享 · 所有实例统一</span>`
+      : `<span class="tag">未启用 · 各实例使用自己的请求头</span>`;
+    $('settingForm').innerHTML=`
+      <div style="border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:18px">
+        <h3 style="margin-top:0">全局共享请求头（多开统一）<span id="sharedStateWrap" style="margin-left:10px">${sharedState}</span></h3>
+        <div class="note" style="margin-bottom:10px">从本地文件一键导入，<b>所有实例（含以后新建的）立即统一生效</b>，不用逐个填写。支持 cURL 命令、JSON 对象、多行 Key: Value 三种格式的文件（.txt/.json/.curl 均可）。共享启用时优先于下方「本实例请求头」。</div>
+        <div class="row">
+          <div style="flex:1;min-width:240px"><label>选择本地文件（选中即解析并应用）</label><input id="sharedFile" type="file" accept=".txt,.json,.curl,.log,text/plain,application/json"></div>
+        </div>
+        <label style="margin-top:12px">共享请求头内容（JSON，可直接编辑后点「应用到所有实例」）</label>
+        <textarea id="sharedHeadersText" rows="7" placeholder='{"cookie":"...","user-agent":"...","x-nstore-pagesession-id":"..."}'>${esc(JSON.stringify(sh.enabled?sh.headers:{},null,2))}</textarea>
+        <div id="sharedParseHint" class="muted" style="margin-top:6px">${sh.enabled?`当前共享 ${Object.keys(sh.headers).length} 个字段`:'尚未配置共享请求头'}</div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="sharedApplyBtn">应用到所有实例</button>
+          <button class="btn ghost" id="sharedClearBtn" ${sh.enabled?'':'disabled'}>清除共享（恢复各实例独立）</button>
+        </div>
+        <div class="muted" style="margin-top:8px">回退请求头（共享未启用时使用）：${Object.keys(sh.fallback||{}).length} 个字段${Object.keys(sh.fallback||{}).length?'（'+esc(Object.keys(sh.fallback).join(', '))+'）':''}</div>
+      </div>
+
+      <label>从浏览器快速粘贴（DevTools → 右键请求 → Copy as cURL）</label>
+      <textarea id="curlInput" rows="3" placeholder="curl 'https://search.shopping.naver.com/ns/v1/search/paged-composite-cards' -H 'cookie: ...' -H 'user-agent: ...' -H 'x-nstore-pagesession-id: ...'"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn ghost" id="parseBtn">解析并填入</button><span class="muted" id="parseHint">也支持直接粘贴多行 Key: Value 请求头；自动过滤无效字段并转成小写键名</span></div>
+      <label style="margin-top:14px">本实例请求头（仅「未启用共享」时生效；JSON 对象，至少含 Cookie / User-Agent / X-NStore-PageSession-Id）</label>
+      <textarea id="headers" rows="8" placeholder='{"cookie":"...","user-agent":"...","x-nstore-pagesession-id":"..."}'>${esc(JSON.stringify(s.settings.sessionHeaders||{},null,2))}</textarea>
+      <input id="proxy" type="hidden" value="${esc(s.settings.proxy||'')}">
+      <input id="cacheMinutes" type="hidden" value="${s.settings.cacheMinutes??0}">
+      <input id="rateLimit" type="hidden" value="${s.settings.rateLimit??60}">
+      <input id="maxPages" type="hidden" value="${s.settings.maxPages??10}">
+      <input type="checkbox" id="demo" ${s.settings.demo?'checked':''} style="display:none">
+      <div class="row" style="margin-top:16px"><button class="btn" id="saveBtn">保存本实例设置</button></div>`;
+
+    const setSharedState=(enabled,count)=>{
+      $('sharedStateWrap').innerHTML=enabled
+        ? `<span class="tag ok">已启用共享 · 所有实例统一</span>`
+        : `<span class="tag">未启用 · 各实例使用自己的请求头</span>`;
+      $('sharedClearBtn').disabled=!enabled;
+      $('sharedParseHint').textContent=enabled?`当前共享 ${count} 个字段`:'尚未配置共享请求头';
+    };
+    const applyShared=async()=>{
+      let headers;
+      try{headers=JSON.parse($('sharedHeadersText').value||'{}');}catch{toast('共享请求头不是合法 JSON');return;}
+      if(!headers||typeof headers!=='object'||Array.isArray(headers)){toast('共享请求头必须是 JSON 对象');return;}
+      try{
+        const r=await api('/shared-headers',{method:'PUT',body:JSON.stringify({headers})});
+        const cnt=Object.keys(r.headers||headers).length;
+        setSharedState(true,cnt);
+        toast(cnt?`已应用到所有实例（${cnt} 个字段）`:'已保存空共享头');
+      }catch(e){toast(e.message);}
+    };
+    $('sharedApplyBtn').onclick=applyShared;
+    $('sharedClearBtn').onclick=async()=>{
+      try{await api('/shared-headers',{method:'DELETE'});setSharedState(false,0);toast('已清除共享，各实例恢复使用自己的请求头');}
+      catch(e){toast(e.message);}
+    };
+    $('sharedFile').onchange=async()=>{
+      const f=$('sharedFile').files[0];
+      if(!f)return;
+      try{
+        const text=await f.text();
+        const r=parseHeadersFromCurl(text);
+        if(!r.count){toast('未从文件识别到请求头，请检查内容');return;}
+        $('sharedHeadersText').value=JSON.stringify(r.headers,null,2);
+        await applyShared();
+        $('sharedParseHint').textContent=r.missing.length
+          ? `已导入 ${r.count} 个字段，缺少：${r.missing.join(', ')}`
+          : `已导入并应用 ${r.count} 个字段，三个必需字段齐全`;
+      }catch(e){toast('读取文件失败：'+e.message);}
+    };
+    $('parseBtn').onclick=()=>{
+      const text=$('curlInput').value.trim();
+      if(!text){toast('请先粘贴 cURL 内容');return;}
+      const r=parseHeadersFromCurl(text);
+      if(!r.count){toast('没有识别到请求头，请检查粘贴内容');return;}
+      $('headers').value=JSON.stringify(r.headers,null,2);
+      $('parseHint').textContent=r.missing.length
+        ?`已填入 ${r.count} 个字段，缺少必需字段：${r.missing.join(', ')}`
+        :`已填入 ${r.count} 个字段，三个必需字段齐全，可以保存`;
+      toast(r.missing.length?'已解析，但有字段缺失':'已解析并填入');
+    };
+    $('saveBtn').onclick=async()=>{
+      let headers;try{headers=JSON.parse($('headers').value||'{}');}catch{toast('请求头不是合法 JSON');return;}
+      try{
+        await api('/settings',{method:'PUT',body:JSON.stringify({
+          sessionHeaders:headers,proxy:$('proxy').value.trim(),
+          cacheMinutes:Number($('cacheMinutes').value),rateLimit:Number($('rateLimit').value),
+          maxPages:Number($('maxPages').value),demo:$('demo').checked,
+        })});toast('已保存');renderOverview();
+      }catch(e){toast(e.message);}
+    };
+  }catch(e){$('settingForm').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
+}
+
+let taskState={loggedIn:false,user:'',task:null,tasks:[],logs:[],running:false};
+const TKEY_TASK_USER='naver_api_task_user';
+
+function taskLog(msg,type){
+  taskState.logs.unshift({time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),msg,type:type||''});
+  if(taskState.logs.length>200)taskState.logs.pop();
+  const box=$('taskLogBox');if(box)box.innerHTML=taskLogHtml();
+}
+function taskLogHtml(){
+  if(!taskState.logs.length)return '<div class="muted">暂无记录</div>';
+  return taskState.logs.slice(0,2).map(l=>'<div style="padding:4px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join('');
+}
+
+async function refreshTaskState(){
+  try{const s=await api('/task/status');taskState.loggedIn=s.loggedIn;taskState.user=s.user;taskState.task=s.task;taskState.tasks=s.tasks||[];}
+  catch(e){taskLog('状态读取失败：'+e.message,'err');}
+}
+
+function renderTask(){
+  $('content').innerHTML=`
+    <div class="card"><h3>1. 登录任务平台</h3>
+      <div class="row"><div style="flex:1;min-width:180px"><label>账号</label><input id="taskUser" value="${esc(localStorage.getItem(TKEY_TASK_USER)||'')}" placeholder="任务平台账号" autocomplete="off"></div>
+      <div style="flex:1;min-width:180px"><label>密码</label><input id="taskPwd" type="password" placeholder="任务平台密码" autocomplete="off"></div>
+      <div style="align-self:end"><button class="btn" id="taskLoginBtn">登录</button> <button class="btn ghost" id="taskLogoutBtn">退出</button></div></div>
+      <div id="taskLoginInfo" style="margin-top:12px"></div>
+    </div>
+    <div class="card"><h3>2. 领取任务 &amp; 任务列表</h3>
+      <div class="row"><button class="btn" id="taskTakeBtn">领取任务</button><button class="btn ghost" id="taskListBtn">刷新任务列表</button><span class="muted">每次领取都会调用官方任务列表接口，并在下方展示返回的任务</span></div>
+      <div id="taskInfo" style="margin-top:14px"></div>
+      <div style="margin-top:14px"><label>任务列表（官方 GET /api/ve/0660eeaca518）</label><div id="taskListBox"><span class="muted">登录后自动加载；领取后自动刷新</span></div></div>
+    </div>
+    <div class="card"><h3>3. 提交任务列表（手动）</h3>
+      <div class="row"><button class="btn" id="taskRunBtn">提交列表全部任务</button><span class="muted">按上方列表逐项提交，每个任务从第一页开始，收到 task complete 才进入下一个</span></div>
+      <div id="taskProgress" style="margin-top:14px"></div>
+    </div>
+    <div class="card"><h3>4. 自动循环 / 狂抢任务</h3>
+      <div class="row"><input id="autoTarget" type="hidden" value="0"><input id="autoInterval" type="hidden" value="0">
+      <div style="width:150px"><label>在途上限（狂抢）</label><input id="rushMaxPending" type="number" min="1" max="20" value="10" title="手上未提交完成的任务达到该数量时暂停抢任务，默认 10，可调 1~20"></div>
+      <div style="width:150px"><label>领取线程（狂抢）</label><input id="rushTakeConcurrency" type="number" min="1" max="20" value="1" title="同时抢任务的线程数，默认 1，可调 1~20；在途上限由左侧「在途上限」控制"></div>
+      <div style="width:150px"><label>提交并发（狂抢）</label><input id="rushConcurrency" type="number" min="1" max="20" value="10" title="同时提交的任务数，默认与在途上限 10 一致，可调 1~20"></div>
+      <div style="align-self:end"><label style="display:flex;align-items:center;gap:6px;white-space:nowrap;margin-bottom:8px"><input type="checkbox" id="rushPageParallel" checked style="width:auto"> 多页并发加速</label></div>
+      <div style="align-self:end"><button class="btn" id="autoStartBtn">启动自动循环</button> <button class="btn ghost" id="autoStopBtn">停止</button> <button class="btn" id="rushStartBtn">⚡ 狂抢任务</button></div>
+      <span class="muted">自动循环：领任务 → 刷新列表 → 逐项提交；狂抢任务：领取线程并发抢任务与提交同时进行，<b>先领取的任务优先提交</b>，在途任务达到设定上限（默认 10 个）时等待提交减少再继续抢；在途上限、领取线程、提交并发均可调（1~20），多页并发加速让同一任务多个页面一次提交。目标 0 表示一直循环</span></div>
+      <div id="autoProgress" style="margin-top:14px"></div>
+      <div id="rushProgress" style="margin-top:14px"></div>
+    </div>
+    <div class="card"><h3>5. 账户任务统计</h3>
+      <div class="row">
+        <div style="width:210px"><label>起始时间</label><input id="querySt" type="datetime-local" step="1"></div>
+        <div style="width:210px"><label>结束时间</label><input id="queryEt" type="datetime-local" step="1"></div>
+        <div style="align-self:end"><button class="btn" id="taskQueryBtn">查询统计</button></div>
+        <button class="btn ghost" id="queryTodayBtn" style="align-self:end">今天</button>
+        <button class="btn ghost" id="queryMonthBtn" style="align-self:end">本月</button>
+      </div>
+      <div id="queryResult" style="margin-top:14px"><span class="muted">选择时间范围后点击查询，需先登录任务平台</span></div>
+      <div id="queryRequest" class="muted" style="margin-top:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all"></div>
+      <div class="note" style="margin-top:10px">传参与官方 cURL 一致：<code>GET /api/task/query?et=结束时间&amp;st=起始时间</code>（空格用 <code>+</code>，值无引号）。统计口径：总任务数、已完成数、完成率均由任务平台按所选时间范围返回。查询接口有频率限制，请勿连续快速点击。</div>
+    </div>
+    <div class="card"><h3>执行日志</h3><div id="taskLogBox" style="max-height:320px;overflow:auto">${taskLogHtml()}</div></div>
+    <div class="note">账号密码与 tk 仅保存在服务进程内存中，不写入磁盘、不进入调用日志。抓取任务 link 使用「接口设置」里的 Naver 请求头，需先配置有效的会话。</div>`;
+  paintTaskLogin();paintTaskInfo();paintTaskList();
+  $('taskLoginBtn').onclick=async()=>{
+    const user=$('taskUser').value.trim(),pwd=$('taskPwd').value;
+    if(!user||!pwd){toast('请填写账号和密码');return;}
+    const btn=$('taskLoginBtn');btn.disabled=true;btn.textContent='登录中...';
+    try{const r=await api('/task/login',{method:'POST',body:JSON.stringify({user,pwd})});
+      localStorage.setItem(TKEY_TASK_USER,user);
+      taskState.user=user;taskState.loggedIn=true;taskState.task=null;taskState.tasks=[];
+      taskLog('登录成功：'+user+'（ul='+esc(String(r.ul))+'）');paintTaskLogin();paintTaskInfo();paintTaskList();loadTaskList();
+    }catch(e){taskLog('登录失败：'+e.message,'err');toast('登录失败：'+e.message);}
+    finally{btn.disabled=false;btn.textContent='登录';}
+  };
+  $('taskLogoutBtn').onclick=async()=>{try{await api('/task/logout',{method:'POST'});}catch{}
+    taskState.loggedIn=false;taskState.user='';taskState.task=null;taskState.tasks=[];taskLog('已退出任务平台');paintTaskLogin();paintTaskInfo();paintTaskList();};
+  $('taskTakeBtn').onclick=async()=>{
+    const btn=$('taskTakeBtn');btn.disabled=true;btn.textContent='领取中...';
+    try{const r=await api('/task/take',{method:'POST'});
+      taskState.task=r.task;taskState.tasks=r.tasks||[];
+      taskLog('已领取任务：'+esc(r.task.taskId)+' · 页数 '+r.task.pageList.join(',')+' · 任务列表 '+r.total+' 个');
+      if(r.listError)taskLog('任务列表刷新失败：'+esc(r.listError),'err');
+      paintTaskInfo();paintTaskList();
+    }catch(e){taskLog('领任务失败：'+e.message,'err');toast('领任务失败：'+e.message);}
+    finally{btn.disabled=false;btn.textContent='领取任务';}
+  };
+  $('taskListBtn').onclick=async()=>{await loadTaskList();toast('任务列表已刷新');};
+  $('taskRunBtn').onclick=runTaskPages;
+  $('autoStartBtn').onclick=startAuto;
+  $('autoStopBtn').onclick=stopAuto;
+  $('rushStartBtn').onclick=startRush;
+  initQueryRange();
+  $('queryTodayBtn').onclick=()=>setQueryRange('today');
+  $('queryMonthBtn').onclick=()=>setQueryRange('month');
+  $('taskQueryBtn').onclick=runQueryStats;
+  refreshTaskState().then(()=>{paintTaskLogin();paintTaskInfo();paintTaskList();loadTaskList();});
+  ensureAutoPolling();
+}
+
+function paintTaskLogin(){
+  const box=$('taskLoginInfo');if(!box)return;
+  box.innerHTML=taskState.loggedIn
+    ?'<span class="tag ok">已登录</span> <span class="muted">账号：'+esc(taskState.user)+'</span>'
+    :'<span class="tag warn">未登录</span> <span class="muted">登录后才能领取和提交任务</span>';
+}
+function paintTaskInfo(){
+  const box=$('taskInfo');if(!box)return;
+  const t=taskState.task;
+  if(!t){box.innerHTML='<span class="muted">尚未领取任务</span>';return;}
+  const warn=t.remainingSeconds!==null&&t.remainingSeconds<120?'<span class="tag err">即将截止</span>':'<span class="tag ok">时间内</span>';
+  box.innerHTML='<div class="grid"><div class="stat"><div class="k">任务 ID</div><div class="v" style="font-size:14px;word-break:break-all">'+esc(t.taskId)+'</div></div>'
+    +'<div class="stat"><div class="k">待提交页</div><div class="v">'+esc(t.pageList.join(', '))+'</div></div>'
+    +'<div class="stat"><div class="k">截止时间</div><div class="v" style="font-size:15px">'+esc(t.dead||'-')+' '+warn+'</div></div>'
+    +'<div class="stat"><div class="k">剩余</div><div class="v">'+(t.remainingSeconds===null?'-':t.remainingSeconds+'s')+'</div></div></div>'
+    +'<div style="margin-top:10px"><label>任务 link</label><pre style="max-height:120px">'+esc(t.link)+'</pre></div>';
+}
+
+function fmtRemain(t){
+  if(!t||t.deadlineMs===null||t.deadlineMs===undefined)return '-';
+  const s=Math.max(0,Math.floor((t.deadlineMs-Date.now())/1000));
+  if(s<=0)return '<span class="tag err">已过期</span>';
+  return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+}
+async function loadTaskList(){
+  if(!taskState.loggedIn)return;
+  try{const r=await api('/task/list');taskState.tasks=r.tasks||[];paintTaskList();}
+  catch(e){taskLog('任务列表读取失败：'+e.message,'err');}
+}
+function paintTaskList(){
+  const box=$('taskListBox');if(!box)return;
+  const list=taskState.tasks||[];
+  if(!list.length){box.innerHTML='<span class="muted">任务列表为空，点击「领取任务」或「刷新任务列表」</span>';return;}
+  box.innerHTML='<div class="muted" style="margin-bottom:8px">共 '+list.length+' 个任务</div>'
+    +'<table><thead><tr><th>任务 ID</th><th>任务链接</th><th>领取时间</th><th>截止时间</th><th>待提交页</th><th>剩余</th></tr></thead><tbody>'
+    +list.map(t=>'<tr><td class="mono">'+esc(t.taskId)+'</td>'
+      +'<td style="max-width:320px;word-break:break-all"><span title="'+esc(t.link)+'">'+esc(t.link)+'</span></td>'
+      +'<td>'+esc(t.take||'-')+'</td><td>'+esc(t.dead||'-')+'</td>'
+      +'<td>'+esc((t.pageList||[]).join(', '))+'</td><td>'+fmtRemain(t)+'</td></tr>').join('')
+    +'</tbody></table>';
+}
+
+// ===== 账户任务统计查询 =====
+function fmtLocal(d){ // Date -> datetime-local 值 YYYY-MM-DDTHH:mm:ss
+  const p=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+}
+// datetime-local 秒为 00 时，input.value 会省略秒（2026-12-09T00:00），这里统一补成 19 位。
+function normalizeQueryTime(v){
+  let s=String(v??'').trim().replace('T',' ');
+  if(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s))s+=':00';
+  return s;
+}
+function setQueryRange(mode){
+  const now=new Date();
+  let st,et;
+  if(mode==='month'){
+    st=new Date(now.getFullYear(),now.getMonth(),1,0,0,0);
+    et=new Date(now.getFullYear(),now.getMonth()+1,0,23,59,59);
+  }else{
+    st=new Date(now.getFullYear(),now.getMonth(),now.getDate(),0,0,0);
+    et=new Date(now.getFullYear(),now.getMonth(),now.getDate(),23,59,59);
+  }
+  $('querySt').value=fmtLocal(st);
+  $('queryEt').value=fmtLocal(et);
+}
+function initQueryRange(){
+  if(!$('querySt'))return;
+  if(!$('querySt').value||!$('queryEt').value)setQueryRange('today');
+}
+let queryBusy=false;
+async function runQueryStats(){
+  if(queryBusy){toast('查询中，请稍候');return;}
+  if(!taskState.loggedIn){toast('请先登录任务平台');return;}
+  const st=normalizeQueryTime($('querySt').value);
+  const et=normalizeQueryTime($('queryEt').value);
+  if(!st||!et){toast('请选择起始和结束时间');return;}
+  if(st>et){toast('起始时间不能晚于结束时间');return;}
+  // 官方格式：?et=2026-12-09+23:59:59&st=2026-12-09+00:00:00（无引号，et 在前）
+  const qs='et='+et.replace(/ /g,'+')+'&st='+st.replace(/ /g,'+');
+  const reqLine='/task/query?'+qs;
+  $('queryRequest').textContent='请求：GET '+reqLine;
+  queryBusy=true;
+  const btn=$('taskQueryBtn');btn.disabled=true;btn.textContent='查询中...';
+  $('queryResult').innerHTML='<span class="muted">查询中...</span>';
+  try{
+    const r=await api(reqLine);
+    const rateColor=parseFloat(r.rate)>=80?'ok':(parseFloat(r.rate)>=50?'warn':'err');
+    $('queryResult').innerHTML='<div class="grid">'
+      +'<div class="stat"><div class="k">总任务数</div><div class="v">'+esc(String(r.total))+'</div></div>'
+      +'<div class="stat"><div class="k">已完成</div><div class="v">'+esc(String(r.completed))+'</div></div>'
+      +'<div class="stat"><div class="k">完成率</div><div class="v"><span class="tag '+rateColor+'">'+esc(r.rate)+'</span></div></div>'
+      +'<div class="stat"><div class="k">账号</div><div class="v" style="font-size:14px">'+esc(r.user||'-')+'</div></div></div>'
+      +'<div class="muted" style="margin-top:8px">时间范围：'+esc(st)+' ~ '+esc(et)+'</div>';
+    taskLog('查询统计：总 '+r.total+' / 已完成 '+r.completed+' / 完成率 '+r.rate);
+  }catch(e){
+    const hint=e.message==='TASK_QUERY_TOO_FAST'?'（查询太频繁，请稍后再试）':'';
+    $('queryResult').innerHTML='<span class="tag err">查询失败</span> <span class="muted">'+esc(e.message)+hint+'</span>';
+    taskLog('查询失败：'+e.message,'err');
+  }finally{queryBusy=false;btn.disabled=false;btn.textContent='查询统计';}
+}
+
+async function runTaskPages(){
+  if(!taskState.tasks.length){toast('任务列表为空，请先领取或刷新列表');return;}
+  if(taskState.running){toast('正在提交中');return;}
+  taskState.running=true;
+  const btn=$('taskRunBtn');btn.disabled=true;btn.textContent='提交中...';
+  $('taskProgress').innerHTML='<span class="muted">正在按列表逐项提交...</span>';
+  try{
+    const r=await api('/task/submit/all',{method:'POST'});
+    const rows=(r.results||[]).slice(0,2).map(x=>{
+      const pages=(x.pages||[]).map(p=>'第 '+p.page+' 页 <span class="tag '+(p.taskComplete?'ok':p.pageComplete?'':'err')+'">'+esc(p.desc||p.result||'OK')+'</span>').join(' · ');
+      return '<div style="padding:8px 0;border-bottom:1px solid var(--line)"><strong>'+esc(x.taskId)+'</strong> '
+        +'<span class="tag '+(x.taskComplete?'ok':'err')+'">'+(x.taskComplete?'task complete':(x.error?'失败':'未完成'))+'</span>'
+        +(x.error?' <span class="muted">'+esc(x.error)+'</span>':'')
+        +(pages?'<div class="muted" style="margin-top:4px">'+pages+'</div>':'')+'</div>';
+    }).join('');
+    $('taskProgress').innerHTML='<div class="muted" style="margin-bottom:8px">列表 '+r.total+' 个，完成 '+r.completed+' 个 · 仅显示最近 2 条日志</div>'+(rows||'<span class="muted">无结果</span>');
+    taskLog('列表提交完成：'+r.completed+' / '+r.total);
+    toast('已处理 '+r.total+' 个任务，完成 '+r.completed+' 个');
+    await loadTaskList();
+  }catch(e){taskLog('提交异常：'+e.message,'err');toast('提交异常：'+e.message);}
+  finally{taskState.running=false;btn.disabled=false;btn.textContent='提交列表全部任务';}
+}
+
+let autoTimer=null,autoWasRunning=false,rushWasRunning=false;
+
+// ===== V11.11 停止收尾提示：非阻塞浮层，显示任务表未提交任务数，提交完自动关闭 =====
+let drainTimer=null;
+function drainNoticeState(d){
+  if(!d||!d.active)return;
+  const box=$('drainNotice');if(!box)return;
+  box.classList.remove('hidden');
+  $('drainNoticeText').innerHTML='任务表还有 <b>'+Number(d.remaining||0)+'</b> 个未提交任务，'
+    +'正在按领取时间从早到晚提交（第 '+Number(d.round||0)+' 轮，单任务最多重试 3 次）';
+  const cb=$('drainRoundRobin');
+  if(cb&&document.activeElement!==cb)cb.checked=Boolean(d.roundRobinRetry);
+}
+function hideDrainNotice(){
+  const box=$('drainNotice');if(box)box.classList.add('hidden');
+  if(drainTimer){clearInterval(drainTimer);drainTimer=null;}
+}
+function startDrainNotice(d){
+  drainNoticeState(d);
+  if(drainTimer)clearInterval(drainTimer);
+  drainTimer=setInterval(async()=>{
+    try{
+      const r=await api('/task/drain/status');
+      const st=r.drain||r;
+      if(!st.active){hideDrainNotice();return;}
+      drainNoticeState(st);
+    }catch{}
+  },1000);
+}
+$('drainRoundRobin').onchange=async()=>{
+  try{await api('/task/drain/config',{method:'POST',body:JSON.stringify({roundRobinRetry:$('drainRoundRobin').checked})});}
+  catch(e){toast('设置轮循重试失败：'+e.message);}
+};
+
+function ensureAutoPolling(){
+  if(autoTimer)clearInterval(autoTimer);
+  autoTimer=setInterval(()=>{
+    if(!$('autoProgress')){clearInterval(autoTimer);autoTimer=null;return;}
+    pollAuto();
+  },1500);
+  pollAuto();
+}
+async function pollAuto(){
+  try{
+    const [s,rs]=await Promise.all([api('/task/auto/status'),api('/task/rush/status')]);
+    paintAuto(s);paintRush(rs);
+    if(s.running||rs.running)refreshTaskState().then(()=>paintTaskInfo());
+    if(autoWasRunning&&!s.running)toast('自动循环已结束');
+    if(rushWasRunning&&!rs.running)toast('狂抢任务已结束');
+    autoWasRunning=s.running;rushWasRunning=rs.running;
+    syncTaskButtons(s.running||rs.running);
+  }catch{}
+}
+function syncTaskButtons(busy){
+  const takeBtn=$('taskTakeBtn'),runBtn=$('taskRunBtn'),logoutBtn=$('taskLogoutBtn');
+  if(takeBtn)takeBtn.disabled=busy;
+  if(runBtn)runBtn.disabled=busy;
+  if(logoutBtn)logoutBtn.disabled=busy;
+  const as=$('autoStartBtn'),rs=$('rushStartBtn');
+  if(as)as.disabled=busy;
+  if(rs)rs.disabled=busy;
+}
+function paintAuto(s){
+  const box=$('autoProgress');if(!box)return;
+  if(!s){box.innerHTML='<span class="muted">未启动</span>';return;}
+  const state=s.running?'<span class="tag ok">运行中</span>':'<span class="tag warn">已停止</span>';
+  const target=s.target>0?s.target:'不限';
+  const logs=s.logs.length?s.logs.slice(0,2).map(l=>'<div style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join(''):'<span class="muted">暂无运行日志</span>';
+  box.innerHTML='<div class="grid">'
+    +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
+    +'<div class="stat"><div class="k">完成 / 目标</div><div class="v">'+s.completed+' / '+target+'</div></div>'
+    +'<div class="stat"><div class="k">失败</div><div class="v">'+s.failed+'</div></div>'
+    +'<div class="stat"><div class="k">当前任务</div><div class="v" style="font-size:13px;word-break:break-all">'+(s.current?esc(s.current.taskId)+' · 页 '+esc(s.current.pages.join(',')):'-')+'</div></div>'
+    +'<div style="margin-top:10px;max-height:200px;overflow:auto">'+logs+'</div>';
+}
+function paintRush(s){
+  const box=$('rushProgress');if(!box||!s)return;
+  // V11.14：停止瞬间领取预约清零时，飞行中的 worker 可能短暂出现负值，展示统一钳制为 0。
+  const pending=Math.max(0,Number(s.pending)||0),taking=Math.max(0,Number(s.taking)||0);
+  const state=s.running?'<span class="tag ok">狂抢运行中</span>':'<span class="tag">未运行</span>';
+  const wait=s.waiting?'<span class="tag warn">已达上限，等待提交释放名额</span>':'';
+  const target=s.target>0?s.target:'不限';
+  const logs=s.logs.length?s.logs.slice(0,2).map(l=>'<div style="padding:3px 0;border-bottom:1px solid var(--line)"><span class="muted">'+esc(l.time)+'</span> '+esc(l.msg)+'</div>').join(''):'<span class="muted">暂无运行日志</span>';
+  // V11.15：提交链路观测——平均/峰值耗时、单次上传体积、超时次数，便于定位堵塞在哪一段。
+  const sm=s.submit||{};
+  const chain=sm.count
+    ?'平均 '+Math.round(sm.avgRequestMs||0)+'ms / 峰值 '+Math.round(sm.maxRequestMs||0)+'ms · '+Math.round((sm.avgBytes||0)/1024)+'KB/次'+(sm.timeouts?' · 超时 '+sm.timeouts+' 次':'')
+      +(sm.retried?' · 重试 '+sm.retried+' 次':'')+(sm.discarded?' · 放弃 '+sm.discarded+' 个':'')
+    :'暂无提交记录';
+  box.innerHTML='<div class="grid">'
+    +'<div class="stat"><div class="k">状态</div><div class="v">'+state+'</div></div>'
+    +'<div class="stat"><div class="k">已领取未完成 / 上限</div><div class="v">'+pending+' / '+s.maxPending+'</div></div>'
+    +'<div class="stat"><div class="k">领取线程 / 正在领取</div><div class="v">'+(s.takeConcurrency||1)+' / '+taking+'（可同时在飞 '+(s.takeLimit||1)+'）</div></div>'
+    +'<div class="stat"><div class="k">并发提交 / 上限</div><div class="v">'+(s.submitting?s.submitting.length:0)+' / '+(s.submitConcurrency||s.maxPending)+'</div></div>'
+    +'<div class="stat"><div class="k">提交加速</div><div class="v" style="font-size:13px">'+(s.pageParallel?'多页并发 · 先领先提交':'逐页串行 · 先领先提交')+'</div></div>'
+    +'<div class="stat"><div class="k">提交链路（官方往返）</div><div class="v" style="font-size:13px">'+chain+'</div></div>'
+    +'<div class="stat"><div class="k">已领取 / 完成 / 失败</div><div class="v">'+s.taken+' / '+s.completed+' / '+s.failed+'</div></div>'
+    +'<div class="stat"><div class="k">完成目标</div><div class="v">'+target+'</div></div>'
+    +'<div style="margin-top:10px">'+wait+'</div>'
+    +'<div class="muted" style="margin-top:8px;word-break:break-all">排队待提交 '+(s.queued||0)+' 个 · 重试中 '+(s.retrying||0)+' 个 · 已放弃 '+(s.discarded||0)+' 个</div>'
+    +'<div class="muted" style="margin-top:4px;word-break:break-all">提交队列（先领先提交）：'+((s.queue&&s.queue.length)?esc(s.queue.join(' → ')):'空')+'</div>'
+    +'<div class="muted" style="margin-top:4px">领取请求累计 '+(s.takeCalls||0)+' 次（失败 '+(s.takeFails||0)+' 次）· 失败立即重试</div>'
+    +'<div class="muted" style="margin-top:4px">流水线：领取线程全速循环抢单 → 抢到立刻入队并行提交 → 两边同时运行；在途上限 = 已领取未完成 + 正在领取，只有达上限才暂停领取，提交完成立刻补位</div>'
+    +'<div style="margin-top:10px;max-height:200px;overflow:auto">'+logs+'</div>';
+}
+async function startAuto(){
+  if(!taskState.loggedIn){toast('请先登录任务平台');return;}
+  const target=Number($('autoTarget').value)||0;
+  const intervalMs=(Number($('autoInterval').value)||0)*1000;
+  const btn=$('autoStartBtn');btn.disabled=true;btn.textContent='启动中...';
+  try{await api('/task/auto/start',{method:'POST',body:JSON.stringify({target,intervalMs})});
+    autoWasRunning=true;taskLog('自动循环已启动'+(target>0?'，目标 '+target+' 个任务':'，持续循环'));toast('自动循环已启动');pollAuto();
+  }catch(e){taskLog('启动自动循环失败：'+e.message,'err');toast('启动失败：'+e.message);}
+  finally{btn.disabled=false;btn.textContent='启动自动循环';}
+}
+async function stopAuto(){
+  const rr=$('drainRoundRobin')?$('drainRoundRobin').checked:true;
+  const body=JSON.stringify({roundRobinRetry:rr});
+  try{
+    const [s,rs]=await Promise.all([
+      api('/task/auto/stop',{method:'POST',body}),
+      api('/task/rush/stop',{method:'POST',body})]);
+    paintAuto(s);paintRush(rs);taskLog('已发送停止指令，不再领取任务，剩余任务按领取时间早优先收尾提交');
+    const d=(s.drain&&s.drain.active)?s.drain:((rs.drain&&rs.drain.active)?rs.drain:null);
+    if(d)startDrainNotice(d);
+    pollAuto();
+  }catch(e){taskLog('停止失败：'+e.message,'err');}
+}
+async function startRush(){
+  if(!taskState.loggedIn){toast('请先登录任务平台');return;}
+  const target=Number($('autoTarget').value)||0;
+  const intervalMs=(Number($('autoInterval').value)||0)*1000;
+  const maxPending=Math.min(20,Math.max(1,Number($('rushMaxPending').value)||10));
+  const takeConcurrency=Math.min(20,Math.max(1,Number($('rushTakeConcurrency').value)||1));
+  const submitConcurrency=Math.min(20,Math.max(1,Number($('rushConcurrency').value)||10));
+  const pageParallel=$('rushPageParallel').checked;
+  const btn=$('rushStartBtn');btn.disabled=true;btn.textContent='启动中...';
+  try{await api('/task/rush/start',{method:'POST',body:JSON.stringify({target,intervalMs,maxPending,takeConcurrency,submitConcurrency,pageParallel})});
+    rushWasRunning=true;taskLog('狂抢任务已启动：先领先提交，领取 '+takeConcurrency+' 线程，提交并发 '+submitConcurrency+' 个'+(pageParallel?'，多页并发加速':'')+'，在途上限 '+maxPending+' 个');toast('狂抢任务已启动');pollAuto();
+  }catch(e){taskLog('启动狂抢任务失败：'+e.message,'err');toast('启动失败：'+e.message);}
+  finally{btn.disabled=Boolean(rushWasRunning);btn.textContent='⚡ 狂抢任务';}
+}
+
+// ===== 批量查询（导入 xlsx 账号 → 逐账号登录查询 → 导出 xlsx）=====
+let batchState={accounts:[],rows:[],running:false};
+function batchStEt(){
+  const st=normalizeQueryTime($('batchSt').value);
+  const et=normalizeQueryTime($('batchEt').value);
+  return {st,et};
+}
+function setBatchRange(mode){
+  const now=new Date();
+  let st,et;
+  if(mode==='month'){
+    st=new Date(now.getFullYear(),now.getMonth(),1,0,0,0);
+    et=new Date(now.getFullYear(),now.getMonth()+1,0,23,59,59);
+  }else{
+    st=new Date(now.getFullYear(),now.getMonth(),now.getDate(),0,0,0);
+    et=new Date(now.getFullYear(),now.getMonth(),now.getDate(),23,59,59);
+  }
+  $('batchSt').value=fmtLocal(st);
+  $('batchEt').value=fmtLocal(et);
+}
+function batchRowsHtml(){
+  if(!batchState.rows.length)return '<span class="muted">尚未查询。导入账号并选择时间范围后点击「开始查询」。</span>';
+  const head='<table><thead><tr><th>#</th><th>账号</th><th>密码</th><th>使用人员</th><th>已完成数</th><th>总完成数</th><th>完成率</th><th>时间范围</th><th>状态</th></tr></thead><tbody>';
+  const body=batchState.rows.map((r,i)=>{
+    const rateColor=parseFloat(r.rate)>=80?'ok':(parseFloat(r.rate)>=50?'warn':'err');
+    return '<tr>'
+      +'<td>'+(i+1)+'</td>'
+      +'<td class="mono">'+esc(r.user)+'</td>'
+      +'<td class="mono">'+esc(r.pwd)+'</td>'
+      +'<td>'+esc(r.owner||'-')+'</td>'
+      +'<td>'+(r.error?'—':esc(String(r.completed??0)))+'</td>'
+      +'<td>'+(r.error?'—':esc(String(r.total??0)))+'</td>'
+      +'<td>'+(r.error?'—':'<span class="tag '+rateColor+'">'+esc(r.rate)+'</span>')+'</td>'
+      +'<td style="font-size:12px">'+esc((r.st||'')+' ~ '+(r.et||''))+'</td>'
+      +'<td>'+(r.error?'<span class="tag err" title="'+esc(r.error)+'">失败</span>':'<span class="tag ok">成功</span>')+'</td>'
+      +'</tr>';
+  }).join('');
+  return head+body+'</tbody></table>';
+}
+function renderBatch(){
+  $('content').innerHTML=`
+    <div class="card"><h3>1. 导入账号表格（xlsx）</h3>
+      <div class="row">
+        <div style="flex:1;min-width:220px"><label>账号文件</label><input id="batchFile" type="file" accept=".xlsx,.xls"></div>
+      </div>
+      <div id="batchImportInfo" style="margin-top:12px"><span class="muted">选择文件后自动解析。表格需含「账号」「密码」两列，「使用人员」列可选（会带入查询结果与导出表）；也兼容 account/user/username、password/pwd、使用人/owner 表头。</span></div>
+    </div>
+    <div class="card"><h3>2. 选择时间范围</h3>
+      <div class="row">
+        <div style="width:210px"><label>起始时间</label><input id="batchSt" type="datetime-local" step="1"></div>
+        <div style="width:210px"><label>结束时间</label><input id="batchEt" type="datetime-local" step="1"></div>
+        <button class="btn ghost" id="batchTodayBtn" style="align-self:end">今天</button>
+        <button class="btn ghost" id="batchMonthBtn" style="align-self:end">本月</button>
+      </div>
+      <div class="note" style="margin-top:10px">逐账号串行查询，每个账号会先用其账号密码登录再查询，不占用「任务平台」页当前登录态。</div>
+    </div>
+    <div class="card"><h3>3. 开始查询</h3>
+      <div class="row"><button class="btn" id="batchRunBtn">开始查询</button><button class="btn ghost" id="batchStopBtn">停止</button><span class="muted" id="batchProgress">已导入 0 个账号</span></div>
+      <div class="muted" id="batchBar" style="margin-top:10px;height:8px;background:var(--line);border-radius:4px;overflow:hidden"><div id="batchBarFill" style="height:100%;width:0;background:var(--brand)"></div></div>
+    </div>
+    <div class="card"><h3>4. 查询结果 &amp; 导出</h3>
+      <div class="row" style="margin-bottom:12px"><button class="btn" id="batchExportBtn">导出 xlsx</button><span class="muted">导出列：时间范围、已完成数、总完成数、完成率、账号、密码、使用人员</span></div>
+      <div id="batchResult">${batchRowsHtml()}</div>
+    </div>`;
+  if(!$('batchSt').value||!$('batchEt').value)setBatchRange('today');
+  $('batchTodayBtn').onclick=()=>setBatchRange('today');
+  $('batchMonthBtn').onclick=()=>setBatchRange('month');
+  $('batchFile').onchange=batchImport;
+  $('batchRunBtn').onclick=batchRun;
+  $('batchStopBtn').onclick=()=>{if(!batchState.running){toast('当前没有正在进行的查询');return;}batchState.running=false;toast('已请求停止，当前账号查询完成后中断');};
+  $('batchExportBtn').onclick=batchExport;
+}
+
+async function batchImport(){
+  const f=$('batchFile').files[0];
+  if(!f)return;
+  $('batchImportInfo').innerHTML='<span class="muted">正在解析 '+esc(f.name)+' ...</span>';
+  try{
+    const base64=await new Promise((resolve,reject)=>{
+      const r=new FileReader();
+      r.onload=()=>resolve(String(r.result).split(',')[1]||'');
+      r.onerror=()=>reject(new Error('文件读取失败'));
+      r.readAsDataURL(f);
+    });
+    const r=await api('/batch/parse',{method:'POST',body:JSON.stringify({file:base64})});
+    batchState.accounts=r.accounts||[];
+    batchState.rows=[];
+    $('batchResult').innerHTML=batchRowsHtml();
+    $('batchImportInfo').innerHTML='<span class="tag ok">已导入 '+esc(String(r.total))+' 个账号</span> <span class="muted">（工作表：'+esc(r.sheet||'-')+'）</span>';
+    $('batchProgress').textContent='已导入 '+batchState.accounts.length+' 个账号';
+    $('batchBarFill').style.width='0%';
+    toast('成功导入 '+r.total+' 个账号');
+  }catch(e){
+    const hint={EMPTY_FILE:'文件为空',INVALID_XLSX:'不是有效的 xlsx 文件',NO_ACCOUNTS_FOUND:'未找到账号数据（需含账号/密码列）'}[e.message]||e.message;
+    $('batchImportInfo').innerHTML='<span class="tag err">导入失败：'+esc(hint)+'</span>';
+    toast('导入失败：'+hint);
+  }
+}
+
+async function batchRun(){
+  if(batchState.running){toast('查询进行中');return;}
+  if(!batchState.accounts.length){toast('请先导入账号');return;}
+  const {st,et}=batchStEt();
+  if(!st||!et){toast('请选择起始和结束时间');return;}
+  if(st>et){toast('起始时间不能晚于结束时间');return;}
+  batchState.running=true;
+  batchState.rows=[];
+  const total=batchState.accounts.length;
+  const runBtn=$('batchRunBtn');runBtn.disabled=true;runBtn.textContent='查询中...';
+  try{
+    for(let i=0;i<total;i++){
+      if(!batchState.running)break;
+      const acc=batchState.accounts[i];
+      $('batchProgress').textContent='查询中 '+(i+1)+' / '+total+'：'+acc.user;
+      $('batchBarFill').style.width=Math.round((i/total)*100)+'%';
+      try{
+        const r=await api('/batch/query',{method:'POST',body:JSON.stringify({user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et})});
+        batchState.rows.push(r.row);
+      }catch(e){
+        batchState.rows.push({user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:e.message});
+      }
+      $('batchResult').innerHTML=batchRowsHtml();
+    }
+    $('batchBarFill').style.width=(batchState.running?'100%':$('batchBarFill').style.width);
+    const ok=batchState.rows.filter(r=>!r.error).length;
+    $('batchProgress').textContent='查询完成：成功 '+ok+' / '+batchState.rows.length;
+    toast('批量查询完成');
+  }finally{
+    batchState.running=false;runBtn.disabled=false;runBtn.textContent='开始查询';
+  }
+}
+
+async function batchExport(){
+  if(!batchState.rows.length){toast('暂无查询结果可导出');return;}
+  const {st,et}=batchStEt();
+  try{
+    const r=await api('/batch/export',{method:'POST',body:JSON.stringify({rows:batchState.rows,st,et})});
+    const bin=atob(r.file);
+    const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;
+    a.download=r.filename||('账号统计_'+(st||'').slice(0,10)+'_'+(et||'').slice(0,10)+'.xlsx');
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    toast('已导出 xlsx');
+  }catch(e){toast('导出失败：'+e.message);}
+}
+
+// ===== 系统设置（定时任务：按指定日期时间一次性自动启停任务平台的自动循环）=====
+let systemTimer=null;
+// 自定义固定时间的默认值：今天 00:00:00 ~ 23:59:59（datetime-local 格式）。
+function defaultCustomRange(){
+  const n=new Date();
+  return {
+    st:fmtLocal(new Date(n.getFullYear(),n.getMonth(),n.getDate(),0,0,0)),
+    et:fmtLocal(new Date(n.getFullYear(),n.getMonth(),n.getDate(),23,59,59)),
+  };
+}
+async function renderSystem(){
+  $('content').innerHTML='<div class="card"><h3>系统设置 · 定时任务（自动循环启停）</h3><div id="sysForm"><div class="muted">加载中...</div></div></div>'
+    +'<div class="card"><h3>系统设置 · 批量查询定时任务（每日导出）</h3><div id="batchSchedForm"><div class="muted">加载中...</div></div></div>';
+  try{
+    const [d,bd]=await Promise.all([api('/scheduler'),api('/batch-scheduler')]);
+    const c=d.config||{}, bc=bd.config||{};
+    $('sysForm').innerHTML=`
+      <label style="margin-bottom:14px"><input type="checkbox" id="sysEnabled" ${c.enabled?'checked':''} style="width:auto;margin-right:8px">启用定时任务（开启后由服务进程自动执行，控制台页面关闭也照常生效）</label>
+      <div class="row">
+        <div style="width:210px"><label>启动时间（年月日时分）</label><input id="sysStart" type="datetime-local" step="60" value="${esc(c.startTime||'')}"></div>
+        <div style="width:210px"><label>停止时间（年月日时分）</label><input id="sysStop" type="datetime-local" step="60" value="${esc(c.stopTime||'')}"></div>
+        <div style="width:170px"><label>目标数量（0=无限）</label><input id="sysTarget" type="number" min="0" max="100000" value="${c.target??0}"></div>
+        <div style="width:170px"><label>任务间隔（毫秒）</label><input id="sysInterval" type="number" min="0" max="600000" step="500" value="${c.intervalMs??0}"></div>
+      </div>
+      <div class="note" style="margin-top:12px">时间精确到年月日时分，可指定某一天的具体时刻（支持跨天，停止时间晚于启动时间即可）。到达「启动时间」时自动调用任务平台的「启动自动循环」（使用上面的目标数量/间隔）；到达「停止时间」时自动发出停止指令（当前任务完成后退出）。每组配置只触发一次，修改时间或参数并重新保存即可再次定时。到点若任务平台未登录，会记录一条跳过日志，需先在「任务平台」页登录。</div>
+      <div class="row" style="margin-top:14px"><button class="btn" id="sysSaveBtn">保存设置</button><button class="btn ghost" id="sysRefreshBtn">刷新状态</button><span class="muted" id="sysSaveHint"></span></div>
+      <div id="sysStatus" style="margin-top:18px"></div>
+      <div id="sysLogs" style="margin-top:18px"></div>`;
+    $('sysSaveBtn').onclick=async()=>{
+      let start=$('sysStart').value,stop=$('sysStop').value;
+      if(!start||!stop){toast('请选择启动和停止时间');return;}
+      // datetime-local 可能返回 YYYY-MM-DDTHH:mm 或带秒，统一去掉秒
+      start=start.slice(0,16);stop=stop.slice(0,16);
+      if(start===stop){toast('启动时间和停止时间不能相同');return;}
+      if(stop<start){toast('停止时间不能早于启动时间');return;}
+      const target=Number($('sysTarget').value),intervalMs=Number($('sysInterval').value);
+      try{
+        await api('/scheduler',{method:'PUT',body:JSON.stringify({enabled:$('sysEnabled').checked,startTime:start,stopTime:stop,target,intervalMs})});
+        $('sysSaveHint').innerHTML='<span class="tag ok">已保存</span>';toast('定时任务设置已保存');
+        await refreshSystemStatus();
+      }catch(e){$('sysSaveHint').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';toast('保存失败：'+e.message);}
+    };
+    $('sysRefreshBtn').onclick=async()=>{await refreshSystemStatus();await refreshBatchSchedStatus();toast('已刷新');};
+    // ===== 批量查询定时任务：每天 HH:mm 批量登录查询并导出 xlsx 到本机 =====
+    let bsAccounts=(bc.accounts||[]).slice();
+    const defRange=defaultCustomRange();
+    const cst=(bc.st||'').replace(' ','T')||defRange.st;
+    const cet=(bc.et||'').replace(' ','T')||defRange.et;
+    const rangeOpts=[['today','今天 00:00:00 ~ 23:59:59'],['yesterday','昨天 全天'],['month','本月 1 日 ~ 月末'],['last7','最近 7 天'],['custom','自定义固定时间']];
+    $('batchSchedForm').innerHTML=`
+      <label style="margin-bottom:14px"><input type="checkbox" id="bsEnabled" ${bc.enabled?'checked':''} style="width:auto;margin-right:8px">启用（由服务进程每天定时执行，控制台关闭也照常生效）</label>
+      <div class="row">
+        <div style="width:170px"><label>每天执行时间</label><input id="bsTime" type="time" value="${esc(bc.time||'09:00')}"></div>
+        <div style="width:230px"><label>查询时间范围</label><select id="bsRange">${rangeOpts.map(([v,l])=>`<option value="${v}" ${bc.rangeMode===v?'selected':''}>${l}</option>`).join('')}</select></div>
+      </div>
+      <div class="row" id="bsCustomRow" style="margin-top:12px;${bc.rangeMode==='custom'?'':'display:none'}">
+        <div style="width:210px"><label>自定义起始</label><input id="bsSt" type="datetime-local" step="1" value="${esc(cst)}"></div>
+        <div style="width:210px"><label>自定义结束</label><input id="bsEt" type="datetime-local" step="1" value="${esc(cet)}"></div>
+        <button class="btn ghost" id="bsTodayBtn" style="align-self:end">默认今天</button>
+      </div>
+      <div class="muted" id="bsCustomHint" style="margin-top:6px;${bc.rangeMode==='custom'?'':'display:none'}">自定义固定时间默认「今天 00:00:00 ~ 23:59:59」，可自行修改；保存后每天按此固定范围查询。</div>
+      <label style="margin-top:14px">导出本地路径（运行本服务的电脑）</label>
+      <input id="bsPath" value="${esc(bc.exportPath||'')}" placeholder="C:\\导出\\账号统计.xlsx 或 C:\\导出目录">
+      <div class="muted" style="margin-top:6px">导出到该目录，文件名按「开始时间_至_结束时间_总已完成N.xlsx」生成（如 2026-12-01_00-00-00_至_2026-12-10_23-59-59_总已完成85.xlsx）。填 .xlsx 文件时取其所在目录。每天一份，不覆盖历史。</div>
+      <label style="margin-top:14px">账号表格（xlsx，含账号/密码列，可选「使用人员」列，选中即解析）</label>
+      <input id="bsFile" type="file" accept=".xlsx,.xls">
+      <div id="bsAccountsInfo" class="muted" style="margin-top:6px">已保存 ${bsAccounts.length} 个账号${bsAccounts.length?'：'+esc(bsAccounts.map(a=>a.user+(a.owner?'（'+a.owner+'）':'')).join(', ')):''}</div>
+      <div class="row" style="margin-top:14px"><button class="btn" id="bsSaveBtn">保存设置</button><button class="btn ghost" id="bsRunBtn">立即执行一次</button><span class="muted" id="bsHint"></span></div>
+      <div id="bsStatus" style="margin-top:18px"></div>`;
+    $('bsRange').onchange=()=>{
+      const custom=$('bsRange').value==='custom';
+      $('bsCustomRow').style.display=custom?'flex':'none';
+      $('bsCustomHint').style.display=custom?'':'none';
+    };
+    $('bsTodayBtn').onclick=()=>{const d=defaultCustomRange();$('bsSt').value=d.st;$('bsEt').value=d.et;toast('已恢复默认：今天全天');};
+    $('bsFile').onchange=async()=>{
+      const f=$('bsFile').files[0]; if(!f)return;
+      try{
+        const base64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]||'');r.onerror=()=>reject(new Error('文件读取失败'));r.readAsDataURL(f);});
+        const r=await api('/batch/parse',{method:'POST',body:JSON.stringify({file:base64})});
+        bsAccounts=r.accounts||[];
+        $('bsAccountsInfo').innerHTML='<span class="tag ok">已解析 '+bsAccounts.length+' 个账号</span> <span class="muted">'+esc(bsAccounts.map(a=>a.user+(a.owner?'（'+a.owner+'）':'')).join(', '))+'</span>';
+        toast('已解析 '+bsAccounts.length+' 个账号，记得点「保存设置」');
+      }catch(e){toast('解析失败：'+e.message);}
+    };
+    $('bsSaveBtn').onclick=async()=>{
+      const range=$('bsRange').value;
+      const body={enabled:$('bsEnabled').checked,time:$('bsTime').value,rangeMode:range,
+        st:range==='custom'?normalizeQueryTime($('bsSt').value):'', et:range==='custom'?normalizeQueryTime($('bsEt').value):'',
+        exportPath:$('bsPath').value.trim(), accounts:bsAccounts};
+      try{const r=await api('/batch-scheduler',{method:'PUT',body:JSON.stringify(body)});
+        bsAccounts=r.config.accounts||bsAccounts;
+        $('bsHint').innerHTML='<span class="tag ok">已保存</span>';
+        toast('批量查询定时任务已保存'); await refreshBatchSchedStatus();
+      }catch(e){$('bsHint').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';toast('保存失败：'+e.message);}
+    };
+    $('bsRunBtn').onclick=async()=>{
+      const btn=$('bsRunBtn');btn.disabled=true;btn.textContent='执行中...';
+      try{const r=await api('/batch-scheduler/run',{method:'POST'});
+        toast('已导出：'+r.result.file); await refreshBatchSchedStatus();
+      }catch(e){toast('执行失败：'+e.message);}
+      finally{btn.disabled=false;btn.textContent='立即执行一次';}
+    };
+    await refreshBatchSchedStatus();
+    await refreshSystemStatus();
+  }catch(e){$('sysForm').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
+}
+
+async function refreshSystemStatus(){
+  try{
+    const d=await api('/scheduler');const s=d.status||{};
+    const enabled=!!s.enabled;
+    const tag=enabled?'<span class="tag ok">已启用</span>':'<span class="tag">未启用</span>';
+    const nowTag=`<span class="muted">当前时间 ${esc(s.now||'-')}</span>`;
+    const inWin=s.inWindow?'<span class="tag ok">运行窗口内</span>':'<span class="tag">窗口外</span>';
+    const runTag=s.running?'<span class="tag ok">自动循环进行中</span>':'<span class="tag">自动循环未运行</span>';
+    const fired=`<span class="muted">当前配置已触发：启动 ${s.fired?.start?'是':'否'} / 停止 ${s.fired?.stop?'是':'否'}</span>`;
+    const last=s.lastAction?`<div class="muted" style="margin-top:8px">上次动作：${esc(s.lastAction.type)} · ${esc(s.lastAction.at)} · ${esc(s.lastAction.detail||'')}</div>`:'';
+    $('sysStatus').innerHTML=`<div class="card" style="background:var(--card)"><h3>运行状态</h3><div class="row" style="gap:10px;flex-wrap:wrap">${tag}${inWin}${runTag}${nowTag}${fired}</div>${last}</div>`;
+    const logs=(s.logs||[]).slice(0,40).map(l=>`<tr><td class="mono" style="white-space:nowrap">${esc(l.time)}</td><td class="${l.type==='err'?'tag err':(l.type==='ok'?'tag ok':'')}" style="display:table-cell">${esc(l.msg)}</td></tr>`).join('');
+    $('sysLogs').innerHTML=`<div class="card" style="background:var(--card)"><h3>调度日志</h3>${logs?'<table><thead><tr><th style="width:90px">时间</th><th>内容</th></tr></thead><tbody>'+logs+'</tbody></table>':'<span class="muted">暂无调度日志</span>'}</div>`;
+  }catch(e){$('sysStatus').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
+}
+
+// ===== V10 多实例同步：一次配置同步全部实例 / xlsx 账号一键登录全部实例 =====
+let multiState={accounts:[],instances:[],results:null};
+let msPage=1, msPageSizeVal=10;
+function msTargets(){return multiState.instances.filter(x=>x.running&&x.hasToken);}
+function msPagerNums(pages){
+  const win=2,list=[];
+  for(let i=1;i<=pages;i++) if(i===1||i===pages||Math.abs(i-msPage)<=win) list.push(i);
+  return list;
+}
+// 已导入账号分页展示：账号与实例一一对应，账号不足时剩余实例不登录（不重复登录同一账号）。
+function msMappingHtml(){
+  const targets=msTargets();
+  if(!targets.length)return '<span class="muted">没有「运行中且可读取 Token」的实例。请先用总控台启动实例。</span>';
+  const accounts=multiState.accounts;
+  if(!accounts.length)return '<span class="muted">请先选择账号表格（xlsx），这里会分页显示账号与实例的对应关系。</span>';
+  const paired=Math.min(targets.length,accounts.length);
+  const pages=Math.max(1,Math.ceil(accounts.length/msPageSizeVal));
+  if(msPage>pages)msPage=pages;
+  const start=(msPage-1)*msPageSizeVal, view=accounts.slice(start,start+msPageSizeVal);
+  const rows=view.map((acc,i)=>{
+    const idx=start+i, it=idx<paired?targets[idx]:null;
+    return '<tr><td>'+(idx+1)+'</td><td class="mono">'+esc(acc.user)+'</td>'
+      +'<td class="mono">'+esc('•'.repeat(Math.min(8,String(acc.pwd).length)))+'</td>'
+      +'<td>'+esc(acc.owner||'-')+'</td>'
+      +'<td>'+(it?esc(it.instance)+' <span class="muted">('+it.port+')</span>':'<span class="tag warn">未分配</span>')+'</td>'
+      +'<td>'+(it?'<span class="tag ok">将登录</span>':'<span class="muted">不登录</span>')+'</td></tr>';
+  }).join('');
+  let h='<div class="muted" style="margin-bottom:8px">已导入账号 '+accounts.length+' 个 · 可登录实例 '+targets.length+' 个 · 一一对应登录 '+paired+' 个</div>';
+  if(targets.length>accounts.length)h+='<div class="note" style="margin-bottom:10px">账号比实例少：仅前 '+paired+' 个实例登录，剩余 <b>'+(targets.length-paired)+'</b> 个实例<b>不登录</b>，不会重复登录同一账号。如需全部登录请补充账号。</div>';
+  if(accounts.length>targets.length)h+='<div class="note" style="margin-bottom:10px">账号比实例多：前 '+paired+' 个账号分配给实例，其余账号暂不使用。</div>';
+  h+='<div class="row" style="margin-bottom:8px"><label style="margin:0">每页显示</label><select id="msPageSize" style="width:120px">'
+    +[10,20,50,100].map(n=>`<option value="${n}" ${msPageSizeVal===n?'selected':''}>${n} 条</option>`).join('')+'</select></div>';
+  h+='<table><thead><tr><th>#</th><th>账号</th><th>密码</th><th>使用人员</th><th>分配实例</th><th>登录</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  h+='<div class="pager"><span class="pinfo">第 '+msPage+' / '+pages+' 页 · 显示 '+(start+1)+'-'+(start+view.length)+' 条 · 共 '+accounts.length+' 条</span>';
+  h+=`<button data-mpg="prev" ${msPage<=1?'disabled':''}>上一页</button>`;
+  let last=0;
+  for(const i of msPagerNums(pages)){
+    if(last&&i-last>1)h+='<span class="muted">…</span>';
+    h+=`<button data-mpg="num" data-n="${i}" class="${i===msPage?'active':''}">${i}</button>`;
+    last=i;
+  }
+  h+=`<button data-mpg="next" ${msPage>=pages?'disabled':''}>下一页</button>`;
+  h+='<span class="muted">跳至</span><input class="pnum" type="number" id="msPageJump" min="1" max="'+pages+'" value="'+msPage+'"><button data-mpg="jump">跳转</button></div>';
+  return h;
+}
+function msResultHtml(){
+  const r=multiState.results;if(!r)return '';
+  const rows=(r.results||[]).map(x=>'<tr><td>'+esc(x.instance)+'</td><td>'+x.port+'</td><td class="mono">'+esc(x.user)+'</td><td>'+(x.ok?'<span class="tag ok">成功</span>':'<span class="tag err">失败</span>')+'</td><td>'+esc(x.message)+'</td></tr>').join('');
+  const skipped=r.skipped?'<span class="tag warn">'+r.skipped+' 个实例账号不足，未登录</span>':'';
+  return '<div class="row" style="margin-bottom:8px"><span class="tag '+(r.failed?'warn':'ok')+'">成功 '+r.success+' / '+r.total+'</span>'+skipped+'</div><table><thead><tr><th>实例</th><th>端口</th><th>账号</th><th>结果</th><th>说明</th></tr></thead><tbody>'+rows+'</tbody></table>';
+}
+async function renderMultiSync(){
+  $('content').innerHTML=`
+    <div class="card"><h3>1. 一键同步配置到所有实例</h3><div id="msSyncCard"><div class="muted">加载中...</div></div></div>
+    <div class="card"><h3>2. 导入 xlsx 账号 → 一键登录所有实例的任务平台</h3>
+      <div class="row"><div style="flex:1;min-width:240px"><label>账号表格（xlsx，含「账号」「密码」列，选中即解析）</label><input id="msFile" type="file" accept=".xlsx,.xls"></div></div>
+      <div id="msImportInfo" style="margin-top:10px"><span class="muted">账号按顺序<b>一一对应</b>分配给运行中的实例；账号不足时只登录前 N 个实例，<b>不会重复登录同一账号</b>。导入的账号可分页查看。每个实例用自己的 Token 登录，登录态只留在该实例进程内。</span></div>
+      <div id="msMapping" style="margin-top:14px">${msMappingHtml()}</div>
+      <div class="row" style="margin-top:14px"><button class="btn" id="msLoginBtn" disabled>一键登录所有实例</button><button class="btn ghost" id="msRefreshBtn">刷新实例列表</button></div>
+      <div id="msResult" style="margin-top:14px">${msResultHtml()}</div>
+    </div>
+    <div class="card"><h3>3. 已启动的实例</h3><div id="msInstances"><span class="muted">加载中...</span></div></div>`;
+  await Promise.all([refreshMsSyncCard(),refreshMsInstances()]);
+  // 导入账号列表分页：事件委托挂在容器上，重绘 innerHTML 后依然有效。
+  $('msMapping').addEventListener('click',(e)=>{
+    const b=e.target.closest('button[data-mpg]');if(!b||b.disabled)return;
+    const pages=Math.max(1,Math.ceil(multiState.accounts.length/msPageSizeVal));
+    const kind=b.dataset.mpg;
+    if(kind==='prev')msPage=Math.max(1,msPage-1);
+    else if(kind==='next')msPage=Math.min(pages,msPage+1);
+    else if(kind==='num')msPage=Number(b.dataset.n)||1;
+    else if(kind==='jump'){
+      const n=Number($('msPageJump')?.value);
+      if(!Number.isInteger(n)||n<1||n>pages){toast('请输入 1-'+pages+' 之间的页码');return}
+      msPage=n;
+    }
+    $('msMapping').innerHTML=msMappingHtml();
+  });
+  $('msMapping').addEventListener('change',(e)=>{
+    if(e.target.id==='msPageSize'){msPageSizeVal=Number(e.target.value)||10;msPage=1;$('msMapping').innerHTML=msMappingHtml();}
+  });
+  $('msMapping').addEventListener('keydown',(e)=>{
+    if(e.key==='Enter'&&e.target.id==='msPageJump')$('msMapping').querySelector('button[data-mpg="jump"]')?.click();
+  });
+  $('msFile').onchange=async()=>{
+    const f=$('msFile').files[0];if(!f)return;
+    $('msImportInfo').innerHTML='<span class="muted">正在解析 '+esc(f.name)+' ...</span>';
+    try{
+      const base64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]||'');r.onerror=()=>reject(new Error('文件读取失败'));r.readAsDataURL(f);});
+      const r=await api('/batch/parse',{method:'POST',body:JSON.stringify({file:base64})});
+      multiState.accounts=r.accounts||[];multiState.results=null;msPage=1;
+      $('msImportInfo').innerHTML='<span class="tag ok">已导入 '+multiState.accounts.length+' 个账号</span> <span class="muted">（工作表：'+esc(r.sheet||'-')+'）</span>';
+      $('msMapping').innerHTML=msMappingHtml();$('msResult').innerHTML='';
+      $('msLoginBtn').disabled=!multiState.accounts.length||!msTargets().length;
+      toast('已导入 '+multiState.accounts.length+' 个账号');
+    }catch(e){$('msImportInfo').innerHTML='<span class="tag err">导入失败：'+esc(e.message)+'</span>';toast('导入失败：'+e.message);}
+  };
+  $('msLoginBtn').onclick=async()=>{
+    if(!multiState.accounts.length||!msTargets().length){toast('请先导入账号并确认有运行中的实例');return;}
+    const btn=$('msLoginBtn');btn.disabled=true;btn.textContent='登录中...';
+    $('msResult').innerHTML='<span class="muted">正在逐实例登录，请稍候...</span>';
+    try{const r=await api('/task/login-all',{method:'POST',body:JSON.stringify({accounts:multiState.accounts})});
+      multiState.results=r;$('msResult').innerHTML=msResultHtml();toast('登录完成：成功 '+r.success+' / '+r.total);
+    }catch(e){$('msResult').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';toast('登录失败：'+e.message);}
+    finally{btn.disabled=false;btn.textContent='一键登录所有实例';}
+  };
+  $('msRefreshBtn').onclick=async()=>{await refreshMsInstances();msPage=1;$('msMapping').innerHTML=msMappingHtml();$('msLoginBtn').disabled=!multiState.accounts.length||!msTargets().length;toast('实例列表已刷新');};
+}
+async function refreshMsSyncCard(){
+  const box=$('msSyncCard');if(!box)return;
+  try{
+    const c=await api('/shared-config');
+    const tag=c.enabled?'<span class="tag ok">已启用共享配置</span>':'<span class="tag warn">未启用（各实例独立）</span>';
+    const src=c.config?.sourceInstance?'<span class="muted">最后配置来源：'+esc(c.config.sourceInstance)+' · '+esc(String(c.config.updatedAt||'').slice(0,19).replace('T',' '))+'</span>':'';
+    const body=c.enabled?`<pre style="max-height:240px">${esc(JSON.stringify(c.config,null,2))}</pre>`:'<div class="muted">在任意实例配置好后点下面的按钮，其它实例立即统一生效。</div>';
+    box.innerHTML=`<div class="row" style="gap:10px">${tag}${src}</div>
+      <div class="note" style="margin:10px 0">同步内容：接口设置（代理/缓存/限流/最大页数/演示模式）、自动循环定时任务、批量查询定时任务、Naver 请求头。管理员 Token 保持各实例独立，不会覆盖。</div>
+      <div class="row"><button class="btn" id="msSyncBtn">同步本实例 → 全部实例</button><button class="btn ghost" id="msClearBtn" ${c.enabled?'':'disabled'}>清除共享（恢复各实例独立）</button><span class="muted" id="msSyncHint"></span></div>
+      <div style="margin-top:12px">${body}</div>`;
+    $('msSyncBtn').onclick=async()=>{
+      try{const r=await api('/sync-now',{method:'POST'});
+        $('msSyncHint').innerHTML='<span class="tag ok">已同步（来源 '+esc(r.instance)+'）</span>';toast('已同步到所有实例');await refreshMsSyncCard();
+      }catch(e){$('msSyncHint').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';toast('同步失败：'+e.message);}
+    };
+    $('msClearBtn').onclick=async()=>{
+      if(!confirm('确认清除共享配置？所有实例将恢复使用自己的本地配置。'))return;
+      try{await api('/shared-config',{method:'DELETE'});toast('已清除共享配置');await refreshMsSyncCard();}
+      catch(e){toast('清除失败：'+e.message);}
+    };
+  }catch(e){box.innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
+}
+async function refreshMsInstances(){
+  const box=$('msInstances');if(!box)return;
+  try{
+    const r=await api('/instances');multiState.instances=r.instances||[];
+    const rows=multiState.instances.map(x=>'<tr><td>'+esc(x.instance)+'</td><td>'+x.port+'</td><td>'+(x.running?'<span class="tag ok">运行中</span>':'<span class="tag">已停止</span>')+'</td><td>'+(x.hasToken?'<span class="tag ok">可读</span>':'<span class="tag warn">不可读</span>')+'</td><td class="muted">'+esc(x.dataRoot||'-')+'</td></tr>').join('');
+    box.innerHTML=rows?'<table><thead><tr><th>实例</th><th>端口</th><th>状态</th><th>Token</th><th>数据目录</th></tr></thead><tbody>'+rows+'</tbody></table>':'<span class="muted">暂无历史实例。请先用总控台启动。</span>';
+  }catch(e){box.innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
+}
+async function refreshBatchSchedStatus(){
+  const box=$('bsStatus');if(!box)return;
+  try{
+    const d=await api('/batch-scheduler');const s=d.status||{};
+    const tag=s.enabled?'<span class="tag ok">已启用</span>':'<span class="tag">未启用</span>';
+    const runner=s.isRunner?'<span class="tag ok">本实例负责执行</span>':'<span class="tag warn">由 '+esc(s.runner||'其它实例')+' 执行</span>';
+    const last=s.lastRun?`<div class="muted" style="margin-top:8px">上次导出：${esc(s.lastRun.file)} · ${s.lastRun.success}/${s.lastRun.total} 成功 · ${esc(s.lastRun.st)} ~ ${esc(s.lastRun.et)}</div>`:'';
+    const logs=(s.logs||[]).slice(0,30).map(l=>`<tr><td class="mono" style="white-space:nowrap">${esc(l.time)}</td><td>${esc(l.msg)}</td></tr>`).join('');
+    box.innerHTML=`<div class="card" style="background:var(--card)"><h3>运行状态</h3><div class="row" style="gap:10px">${tag}${runner}<span class="muted">当前 ${esc(s.now||'-')}</span></div>${last}</div>`
+      +`<div class="card" style="background:var(--card)"><h3>执行日志</h3>${logs?'<table><thead><tr><th style="width:90px">时间</th><th>内容</th></tr></thead><tbody>'+logs+'</tbody></table>':'<span class="muted">暂无日志</span>'}</div>`;
+  }catch(e){box.innerHTML='<span class="tag err">'+esc(e.message)+'</span>';}
+}
+function renderDocs(){
+  $('content').innerHTML=`
+    <div class="card"><h3>调用方式</h3>
+      <p>所有 <code>/v1/*</code> 接口使用 <code>Authorization: Bearer &lt;管理员 Token&gt;</code> 鉴权，无需创建 API Key；控制台接口同样使用管理员 Token。服务默认只监听 127.0.0.1。</p>
+      <pre>POST /v1/search      {"query":"关键词","page":1,"refresh":false}
+GET  /v1/search/:searchId?page=1
+GET  /v1/me
+GET  /health</pre>
+    </div>
+    <div class="card"><h3>curl 示例</h3><pre>curl -s http://127.0.0.1:18080/v1/search \\
+  -H "Authorization: Bearer &lt;管理员 Token&gt;" \\
+  -H "Content-Type: application/json" \\
+  -d '{"query":"无线耳机"}'</pre></div>
+    <div class="card"><h3>返回示例</h3><pre>{
+  "searchId": "uuid",
+  "query": "无线耳机",
+  "page": 1,
+  "pageSize": 50,
+  "products": [{ "id": "...", "productName": "...", "price": "..." }],
+  "hasMore": true,
+  "cached": false,
+  "source": "live"
+}</pre></div>
+    <div class="card"><h3>状态码</h3><table><thead><tr><th>码</th><th>含义</th></tr></thead><tbody>
+      <tr><td>401</td><td>缺少或无效的管理员 Token</td></tr>
+      <tr><td>409</td><td>未配置 Naver 会话 / 会话被源站拒绝</td></tr>
+      <tr><td>429</td><td>触发每分钟限流</td></tr><tr><td>502</td><td>源站请求失败</td></tr>
+    </tbody></table></div>`;
+}
+
+if(token){$('login').classList.add('hidden');$('app').classList.remove('hidden');render();}
+</script>
+</body>
+</html>

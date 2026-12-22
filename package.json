@@ -1,0 +1,19 @@
+{
+  "name": "get-data-windows",
+  "version": "7.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 windows/*.test.mjs naver-api/test/*.test.mjs",
+    "setup": "node windows/manage.mjs setup",
+    "start": "node windows/manage.mjs start",
+    "stop": "node windows/manage.mjs stop",
+    "status": "node windows/manage.mjs status"
+  },
+  "dependencies": {
+    "patchright": "1.58.2"
+  }
+}
