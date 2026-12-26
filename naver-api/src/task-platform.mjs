@@ -207,7 +207,7 @@ export async function taskQueryStats(st, et) {
   let response;
   try {
     response = await undiciFetch(BASE + ENDPOINTS.query + '?' + qs, {
-      headers: {accept: 'application/json', authorization: `Bearer ${session.tk}`, referer: 'https://nlz.hauishbsjdc.com/me', 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'},
+      headers: {accept: 'application/json', authorization: `Bearer ${session.tk}`, referer: 'https://wz.shauoghcawd.com', 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'},
       dispatcher: dispatcher(),
       signal: AbortSignal.timeout(20000),
     });
@@ -1226,7 +1226,7 @@ async function queryStatsByToken(tk, st, et) {
     response = await undiciFetch(BASE + ENDPOINTS.query + '?' + qs, {
       headers: {
         accept: 'application/json', authorization: `Bearer ${tk}`,
-        referer: 'https://nlz.hauishbsjdc.com/me',
+        referer: 'https://wz.shauoghcawd.com',
         'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
       },
       dispatcher: dispatcher(),
