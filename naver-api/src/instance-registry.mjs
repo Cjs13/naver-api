@@ -72,34 +72,78 @@ export async function loginAllInstances(accounts, deps = {}) {
   const targets = all.filter((x) => x.running && x.hasToken);
   if (!targets.length) throw new Error('NO_RUNNING_INSTANCES');
 
-  const paired = Math.min(targets.length, accounts.length);
-  const results = [];
-  for (let i = 0; i < paired; i++) {
-    const it = targets[i];
-    const acc = accounts[i];
-    try {
-      const token = readFileSync(tokenPath(it), 'utf8').trim();
-      const res = await fetchFn(`http://127.0.0.1:${it.port}/api/task/login`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},
-        body: JSON.stringify({user: acc.user, pwd: acc.pwd}),
-        signal: AbortSignal.timeout(15000),
-      });
-      let body = {};
-      try { body = await res.json(); } catch {}
-      results.push({
-        instance: it.instance, port: it.port, user: acc.user,
-        ok: Boolean(res.ok && body.ok !== false),
-        message: body?.error?.message || (res.ok ? '登录成功' : `HTTP ${res.status}`),
-      });
-    } catch (e) {
-      results.push({
-        instance: it.instance, port: it.port, user: acc.user,
-        ok: false, message: e?.message || String(e),
-      });
+  const targeted = accounts.every((a) => a && typeof a.instance === 'string' && a.instance);
+  const paired = targeted ? accounts.length : Math.min(targets.length, accounts.length);
+  const assignments = targeted
+    ? accounts.map((acc, i) => ({
+      acc,
+      accountIndex: Number.isInteger(acc.accountIndex) && acc.accountIndex >= 0 ? acc.accountIndex : i,
+      it: targets.find((x) => x.instance === acc.instance) || null,
+    }))
+    : accounts.slice(0, paired).map((acc, i) => ({acc, accountIndex: i, it: targets[i]}));
+  const requestedConcurrency = Number(deps.concurrency);
+  const concurrency = Math.min(paired, Number.isInteger(requestedConcurrency) && requestedConcurrency > 0
+    ? Math.min(requestedConcurrency, 20)
+    : 8);
+  const results = new Array(paired);
+  let nextIndex = 0;
+
+  async function loginOne(i) {
+    const {it, acc, accountIndex} = assignments[i];
+    const instance = it?.instance || acc.instance || '';
+    const port = it?.port || 0;
+    if (!it) {
+      results[i] = {instance, port, user: acc.user, accountIndex, ok: false, attempts: 0,
+        retryable: true, message: '原实例未运行或管理 Token 不可读'};
+      return;
+    }
+    let token = '';
+    try { token = readFileSync(tokenPath(it), 'utf8').trim(); }
+    catch (e) {
+      results[i] = {instance, port, user: acc.user, accountIndex, ok: false, attempts: 0,
+        retryable: true, message: e?.message || '管理 Token 不可读'};
+      return;
+    }
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const res = await fetchFn(`http://127.0.0.1:${it.port}/api/task/login`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},
+          body: JSON.stringify({user: acc.user, pwd: acc.pwd}),
+          signal: AbortSignal.timeout(15000),
+        });
+        let body = {};
+        try { body = await res.json(); } catch {}
+        const ok = Boolean(res.ok && body.ok !== false);
+        const retryable = !ok && (res.status === 408 || res.status === 425 || res.status === 429 || res.status >= 500);
+        const message = body?.error?.message
+          || (typeof body?.error === 'string' ? body.error : '')
+          || body?.message || body?.detail || (ok ? '登录成功' : `HTTP ${res.status}`);
+        if (ok || !retryable || attempt === 3) {
+          results[i] = {instance, port, user: acc.user, accountIndex, ok, attempts: attempt, retryable, message};
+          return;
+        }
+      } catch (e) {
+        if (attempt === 3) {
+          results[i] = {instance, port, user: acc.user, accountIndex, ok: false, attempts: attempt,
+            retryable: true, message: e?.message || String(e)};
+          return;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt * 250));
     }
   }
+
+  async function worker() {
+    while (true) {
+      const i = nextIndex++;
+      if (i >= paired) return;
+      await loginOne(i);
+    }
+  }
+  await Promise.all(Array.from({length: concurrency}, () => worker()));
+
   const success = results.filter((r) => r.ok).length;
-  const skippedInstances = targets.slice(paired).map((x) => ({instance: x.instance, port: x.port}));
-  return {total: paired, success, failed: paired - success, skipped: skippedInstances.length, skippedInstances, results};
+  const skippedInstances = targeted ? [] : targets.slice(paired).map((x) => ({instance: x.instance, port: x.port}));
+  return {total: paired, success, failed: paired - success, concurrency, skipped: skippedInstances.length, skippedInstances, results};
 }

@@ -42,6 +42,12 @@ test('single-page console and core adapter are present', () => {
   assert(read('naver-api/src/search.mjs').includes('runSearch'));
 });
 
+test('task platform defaults to the current reachable API origin', () => {
+  const task = read('naver-api/src/task-platform.mjs');
+  assert(task.includes("TASK_PLATFORM_BASE || 'https://wz.shauoghcawd.com'"), 'current task platform origin');
+  assert(!task.includes("TASK_PLATFORM_BASE || 'https://nlz.hauishbsjdc.com'"), 'retired API origin is not the default');
+});
+
 test('GUI inline script has valid syntax', () => {
   // 页面 JS 一旦有语法错误，所有按钮与退出流程都会静默失效，必须把语法纳入回归。
   for (const file of ['windows/gui/index.html', 'windows/gui/shell.html']) {
@@ -219,9 +225,10 @@ test('V11.12 UI: hidden instance nav items, fixed sidebar, batch query moved to 
   assert(html.includes('id="batchQueryBtn"'), 'control center has batch query button');
   assert(html.includes("batchQuery:{title:'批量查询',render:renderBatchQueryPanel}"), 'batch query panel registered');
   assert(html.includes('function renderBatchQueryPanel') && html.includes('async function gBqRun') && html.includes('async function gBqExport'), 'batch query panel logic');
-  for (const ep of ['/api/batch/parse', '/api/batch/query', '/api/batch/export']) {
+  for (const ep of ['/api/batch/parse', '/api/batch/query-many', '/api/batch/export']) {
     assert(html.includes("proxy('POST','" + ep + "'"), 'batch query proxies ' + ep);
   }
+  assert(!html.includes("proxy('POST','/api/batch/query'"), 'batch query no longer sends one request per account');
   assert(html.includes('id="bqFile"') && html.includes('id="bqSt"') && html.includes('id="bqEt"') && html.includes('id="bqExportBtn"'), 'batch query controls');
   // 三、账号同步登录弹窗去掉「共享配置状态」「已启动的实例」
   const syncSec = html.slice(html.indexOf('async function renderSyncPanel'), html.indexOf('// ---- 弹窗 4'));
@@ -289,13 +296,14 @@ test('V11.14 rush dialog and scheduler hide target/interval, mode-dependent rush
   assert(c.includes('const pending=Math.max(0,Number(s.pending)||0),taking=Math.max(0,Number(s.taking)||0);'), 'instance console clamps displayed counters');
 });
 
-test('V11.15 submit link: separate pool, single-pass template, shorter timeout, observable stats', () => {
+test('V11.15 submit link: separate pool, single-pass template, stable timeout, observable stats', () => {
   const tp = read('naver-api/src/task-platform.mjs');
   assert(tp.includes('submitDispatcher') && tp.includes("pool === 'submit' ? submitDispatcher() : dispatcher()"),
     'submissions use a dedicated connection pool');
   assert(tp.includes('TPL_TOKEN_RE') && tp.includes('.replace(TPL_TOKEN_RE'), 'one-pass placeholder substitution');
   assert(!tp.includes('const PH = {'), 'seven full-string split/join passes removed');
-  assert(tp.includes('SUBMIT_TIMEOUT_MS = 8000') && tp.includes('timeout: SUBMIT_TIMEOUT_MS'), 'submit-specific shorter timeout');
+  assert(tp.includes('SUBMIT_TIMEOUT_MS = 20000') && tp.includes('timeout: SUBMIT_TIMEOUT_MS'),
+    'submit timeout preserves the stable V11.8 response headroom');
   assert(tp.includes('export function taskSubmitStats') && tp.includes('submit: taskSubmitStats()'),
     'submit metrics exported and attached to engine status');
   assert(tp.includes('if (pageFetcher)') && tp.includes('TASK_FETCH_BAD_JSON'), 'injected fetcher output still validated');
@@ -319,23 +327,24 @@ test('V11.16 submit throughput: bounded retries, fast page completion', () => {
 });
 
 
-test('V11.19 taking loop is a full-speed firehose pipeline: no half reservation gate, no failure backoff, grab dispatches immediately', () => {
+test('taking pipeline has no half reservation gate, paces failures, and dispatches successful grabs immediately', () => {
   const tp = read('naver-api/src/task-platform.mjs');
   assert(!tp.includes('Math.ceil(rush.maxPending / 2)'), 'half-reservation gate removed: all take threads may fire at once');
   assert(!tp.includes('reserved >= rushTakeLimit()'), 'taking no longer gated below the configured thread count');
-  assert(!tp.includes('rushTakeFailStreak') && !tp.includes('300 * 2 **'), 'take failure exponential backoff removed (immediate retry)');
-  assert(tp.includes('RUSH_TAKE_MIN_LOOP_MS = 40') && tp.includes('spent < RUSH_TAKE_MIN_LOOP_MS'),
-    'only a tiny floor prevents a pure CPU spin when a failed take returns instantly');
-  assert(tp.includes('rushTakeCalls++') && tp.includes('rushTakeFails++'), 'take request counters track the firehose');
+  assert(!tp.includes('rushTakeFailStreak') && tp.includes('retryDelay = isOutstandingTaskError(e) ? RUSH_TAKE_MIN_LOOP_MS : 300'),
+    'ordinary take failures preserve the stable 300ms retry cadence');
+  assert(tp.includes('if (spent < retryDelay) await waitRush(retryDelay - spent)'),
+    'the retry cadence subtracts request time and waits only for the remaining delay');
+  assert(tp.includes('rushTakeCalls++') && tp.includes('rushTakeFails++'), 'take request counters track request volume');
   assert(tp.includes('rushTakeCalls = 0') && tp.includes('takeCalls: rushTakeCalls') && tp.includes('takeFails: rushTakeFails'),
     'status resets and exposes take request counters');
   const grab = tp.slice(tp.indexOf('rushQueue.push(task);'), tp.indexOf('rushQueue.push(task);') + 400);
   assert(grab.includes('rushDispatch();'), 'a grabbed task is dispatched to the submit pool immediately');
-  assert(tp.includes('领取 线程全速循环抢单、抢到即派发提交') || tp.includes('线程全速循环抢单、抢到即派发提交'),
-    'startup log describes the full-speed take loop and immediate dispatch');
+  assert(tp.includes('线程循环抢单、普通失败 300ms 后重试、抢到即派发提交'),
+    'startup log describes paced failure retries and immediate dispatch');
   const c = read('naver-api/console/index.html');
-  assert(c.includes('领取请求累计') && c.includes('takeCalls') && c.includes('失败立即重试'), 'console shows take request counters');
-  assert(c.includes('流水线：领取线程全速循环抢单'), 'console explains the producer/consumer pipeline');
+  assert(c.includes('领取请求累计') && c.includes('takeCalls') && c.includes('失败后 300ms 重试'), 'console shows take request counters');
+  assert(c.includes('流水线：领取线程循环抢单（普通失败 300ms 后重试）'), 'console explains the producer/consumer pipeline');
 });
 
 test('V11.17 split taken/in-flight pool from taking reservations so submitting runs in parallel throughout', () => {
@@ -374,4 +383,45 @@ test('V11.20 timed-rush multi-page acceleration is an opt-in checkbox, off by de
     'checkbox is part of the config signature and validated');
   const sv = read('naver-api/src/server.mjs');
   assert(sv.includes('pageParallel: {type: \'boolean\'}'), 'scheduler PUT schema accepts the boolean');
+});
+
+test('multi-page acceleration stays visually consistent between global and instance consoles', () => {
+  const globalHtml = read('windows/gui/index.html');
+  const instanceHtml = read('naver-api/console/index.html');
+  assert(globalHtml.includes('id="rmPageParallel">') && !globalHtml.includes('id="rmPageParallel" checked'),
+    'global rush dialog defaults multi-page acceleration off');
+  assert(instanceHtml.includes('id="rushPageParallel" style=') && !instanceHtml.includes('id="rushPageParallel" checked'),
+    'instance console defaults multi-page acceleration off');
+  assert(instanceHtml.includes('if(rs.running&&pageParallelToggle)pageParallelToggle.checked=Boolean(rs.pageParallel)'),
+    'instance console reflects the actual running parameter received from global control');
+});
+
+test('account sync login is bounded-parallel and only sends mapped accounts', () => {
+  const registry = read('naver-api/src/instance-registry.mjs');
+  const globalHtml = read('windows/gui/index.html');
+  const instanceHtml = read('naver-api/console/index.html');
+  const server = read('naver-api/src/server.mjs');
+  assert(registry.includes('Promise.all(Array.from({length: concurrency}') && registry.includes(': 8)'),
+    'instance logins use an eight-worker bounded pool');
+  assert(registry.includes('results[i] =') && registry.includes('one failed instance') === false,
+    'parallel completion preserves the original account-instance mapping order');
+  assert(globalHtml.includes('P.accounts.slice(0,gMsTargets().length)') && instanceHtml.includes('multiState.accounts.slice(0,msTargets().length)'),
+    'both consoles send only accounts that can be mapped to running instances');
+  assert(!server.includes("accounts: {type: 'array', minItems: 1, maxItems: 500"),
+    'account sync endpoint no longer rejects imports solely because they exceed 500 rows');
+});
+
+test('failed account logins can be corrected and retried directly in either console', () => {
+  const registry = read('naver-api/src/instance-registry.mjs');
+  const globalHtml = read('windows/gui/index.html');
+  const instanceHtml = read('naver-api/console/index.html');
+  for (const html of [globalHtml, instanceHtml]) {
+    assert(html.includes('仅重试失败账号') && html.includes('修改并重试'), 'failed rows expose batch and single retry actions');
+    assert(html.includes('data-ms-user') && html.includes('data-ms-pwd'), 'failed rows allow inline account/password correction');
+    assert(html.includes('instance:b.dataset.instance,accountIndex'), 'single retry carries the original instance mapping');
+  }
+  assert(registry.includes('attempt <= 3') && registry.includes('res.status >= 500'),
+    'transient failures retry automatically with a bounded attempt count');
+  assert(registry.includes("targets.find((x) => x.instance === acc.instance)"),
+    'targeted retries resolve the original instance by name');
 });

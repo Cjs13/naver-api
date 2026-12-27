@@ -7,7 +7,7 @@ import {
   getState, save, addLog, instanceName,
   getEffectiveBatchSchedule, getSharedConfig, setSharedConfig,
 } from './store.mjs';
-import {batchAccountQuery} from './task-platform.mjs';
+import {batchAccountQuery, batchAccountQueryMany} from './task-platform.mjs';
 import {buildResultXlsx, buildExportFilename} from './account-xlsx.mjs';
 
 const TICK_MS = 10_000;
@@ -40,7 +40,7 @@ function schedLog(msg, type = '') {
 // ===== 配置校验与写入 =====
 function normalizeAccounts(value) {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length > 500) throw new Error('BATCH_SCHED_INVALID_ACCOUNTS');
+  if (!Array.isArray(value)) throw new Error('BATCH_SCHED_INVALID_ACCOUNTS');
   const out = [];
   for (const a of value) {
     if (!a || typeof a !== 'object') continue;
@@ -179,14 +179,10 @@ export async function runBatchOnce(cfg, deps = {}) {
   const now = deps.now ? deps.now() : new Date();
   if (!cfg.accounts || !cfg.accounts.length) throw new Error('BATCH_SCHED_NO_ACCOUNTS');
   const {st, et} = computeRange(cfg.rangeMode, cfg.st, cfg.et, now);
-  const rows = [];
-  for (const acc of cfg.accounts) {
-    try {
-      rows.push({...(await query(acc.user, acc.pwd, st, et)), owner: acc.owner ?? ''});
-    } catch (e) {
-      rows.push({user: acc.user, pwd: acc.pwd, owner: acc.owner ?? '', st, et, error: e?.detail || e?.code || e?.message || String(e)});
-    }
-  }
+  const batch = await batchAccountQueryMany(cfg.accounts, st, et, {
+    query, concurrency: deps.concurrency || 8, maxAttempts: deps.maxAttempts || 3, wait: deps.wait,
+  });
+  const rows = batch.rows;
   // 文件名由查询时间与总已完成数生成，需在 rows 就绪后计算。
   const file = outputPath(cfg.exportPath, rows, st, et);
   const b64 = buildResultXlsx(rows, st, et);

@@ -393,7 +393,7 @@ function renderTask(){
       <div style="width:150px"><label>在途上限（狂抢）</label><input id="rushMaxPending" type="number" min="1" max="20" value="10" title="手上未提交完成的任务达到该数量时暂停抢任务，默认 10，可调 1~20"></div>
       <div style="width:150px"><label>领取线程（狂抢）</label><input id="rushTakeConcurrency" type="number" min="1" max="20" value="1" title="同时抢任务的线程数，默认 1，可调 1~20；在途上限由左侧「在途上限」控制"></div>
       <div style="width:150px"><label>提交并发（狂抢）</label><input id="rushConcurrency" type="number" min="1" max="20" value="10" title="同时提交的任务数，默认与在途上限 10 一致，可调 1~20"></div>
-      <div style="align-self:end"><label style="display:flex;align-items:center;gap:6px;white-space:nowrap;margin-bottom:8px"><input type="checkbox" id="rushPageParallel" checked style="width:auto"> 多页并发加速</label></div>
+      <div style="align-self:end"><label style="display:flex;align-items:center;gap:6px;white-space:nowrap;margin-bottom:8px"><input type="checkbox" id="rushPageParallel" style="width:auto"> 多页并发加速</label></div>
       <div style="align-self:end"><button class="btn" id="autoStartBtn">启动自动循环</button> <button class="btn ghost" id="autoStopBtn">停止</button> <button class="btn" id="rushStartBtn">⚡ 狂抢任务</button></div>
       <span class="muted">自动循环：领任务 → 刷新列表 → 逐项提交；狂抢任务：领取线程并发抢任务与提交同时进行，<b>先领取的任务优先提交</b>，在途任务达到设定上限（默认 10 个）时等待提交减少再继续抢；在途上限、领取线程、提交并发均可调（1~20），多页并发加速让同一任务多个页面一次提交。目标 0 表示一直循环</span></div>
       <div id="autoProgress" style="margin-top:14px"></div>
@@ -621,6 +621,9 @@ async function pollAuto(){
   try{
     const [s,rs]=await Promise.all([api('/task/auto/status'),api('/task/rush/status')]);
     paintAuto(s);paintRush(rs);
+    // 总控启动狂抢后，以实例实际运行参数回填开关，避免页面仍显示旧的本地值。
+    const pageParallelToggle=$('rushPageParallel');
+    if(rs.running&&pageParallelToggle)pageParallelToggle.checked=Boolean(rs.pageParallel);
     if(s.running||rs.running)refreshTaskState().then(()=>paintTaskInfo());
     if(autoWasRunning&&!s.running)toast('自动循环已结束');
     if(rushWasRunning&&!rs.running)toast('狂抢任务已结束');
@@ -676,8 +679,8 @@ function paintRush(s){
     +'<div style="margin-top:10px">'+wait+'</div>'
     +'<div class="muted" style="margin-top:8px;word-break:break-all">排队待提交 '+(s.queued||0)+' 个 · 重试中 '+(s.retrying||0)+' 个 · 已放弃 '+(s.discarded||0)+' 个</div>'
     +'<div class="muted" style="margin-top:4px;word-break:break-all">提交队列（先领先提交）：'+((s.queue&&s.queue.length)?esc(s.queue.join(' → ')):'空')+'</div>'
-    +'<div class="muted" style="margin-top:4px">领取请求累计 '+(s.takeCalls||0)+' 次（失败 '+(s.takeFails||0)+' 次）· 失败立即重试</div>'
-    +'<div class="muted" style="margin-top:4px">流水线：领取线程全速循环抢单 → 抢到立刻入队并行提交 → 两边同时运行；在途上限 = 已领取未完成 + 正在领取，只有达上限才暂停领取，提交完成立刻补位</div>'
+    +'<div class="muted" style="margin-top:4px">领取请求累计 '+(s.takeCalls||0)+' 次（失败 '+(s.takeFails||0)+' 次）· 失败后 300ms 重试</div>'
+    +'<div class="muted" style="margin-top:4px">流水线：领取线程循环抢单（普通失败 300ms 后重试） → 抢到立刻入队并行提交 → 两边同时运行；在途上限 = 已领取未完成 + 正在领取，达到上限时暂停领取，提交完成立刻补位</div>'
     +'<div style="margin-top:10px;max-height:200px;overflow:auto">'+logs+'</div>';
 }
 async function startAuto(){
@@ -743,6 +746,8 @@ function batchRowsHtml(){
   const head='<table><thead><tr><th>#</th><th>账号</th><th>密码</th><th>使用人员</th><th>已完成数</th><th>总完成数</th><th>完成率</th><th>时间范围</th><th>状态</th></tr></thead><tbody>';
   const body=batchState.rows.map((r,i)=>{
     const rateColor=parseFloat(r.rate)>=80?'ok':(parseFloat(r.rate)>=50?'warn':'err');
+    const retried=Number(r.attempts)>1?'（重试 '+(Number(r.attempts)-1)+' 次）':'';
+    const errorTitle=[r.errorCode,r.error].filter(Boolean).join('：');
     return '<tr>'
       +'<td>'+(i+1)+'</td>'
       +'<td class="mono">'+esc(r.user)+'</td>'
@@ -752,10 +757,16 @@ function batchRowsHtml(){
       +'<td>'+(r.error?'—':esc(String(r.total??0)))+'</td>'
       +'<td>'+(r.error?'—':'<span class="tag '+rateColor+'">'+esc(r.rate)+'</span>')+'</td>'
       +'<td style="font-size:12px">'+esc((r.st||'')+' ~ '+(r.et||''))+'</td>'
-      +'<td>'+(r.error?'<span class="tag err" title="'+esc(r.error)+'">失败</span>':'<span class="tag ok">成功</span>')+'</td>'
+      +'<td>'+(r.error?'<span class="tag err" title="'+esc(errorTitle)+'">失败'+retried+'</span>':'<span class="tag ok">成功'+retried+'</span>')+'</td>'
       +'</tr>';
   }).join('');
   return head+body+'</tbody></table>';
+}
+function batchFailureSummary(rows){
+  const labels={TASK_QUERY_TOO_FAST:'平台限流',TASK_TIMEOUT:'查询超时',TASK_NETWORK:'网络错误',TASK_BAD_RESPONSE:'响应异常',USER_OR_PWD_ERROR:'账号或密码错误',TASK_NO_TOKEN:'登录失败'};
+  const counts={};
+  rows.filter(r=>r.error).forEach(r=>{const key=labels[r.errorCode]||r.errorCode||r.error||'未知错误';counts[key]=(counts[key]||0)+1;});
+  return Object.entries(counts).map(([k,v])=>k+' '+v).join('，');
 }
 function renderBatch(){
   $('content').innerHTML=`
@@ -772,7 +783,7 @@ function renderBatch(){
         <button class="btn ghost" id="batchTodayBtn" style="align-self:end">今天</button>
         <button class="btn ghost" id="batchMonthBtn" style="align-self:end">本月</button>
       </div>
-      <div class="note" style="margin-top:10px">逐账号串行查询，每个账号会先用其账号密码登录再查询，不占用「任务平台」页当前登录态。</div>
+      <div class="note" style="margin-top:10px">受控并发查询，默认同时处理 8 个账号；平台限流、超时和网络错误会自动退避重试，不占用「任务平台」页当前登录态。</div>
     </div>
     <div class="card"><h3>3. 开始查询</h3>
       <div class="row"><button class="btn" id="batchRunBtn">开始查询</button><button class="btn ghost" id="batchStopBtn">停止</button><span class="muted" id="batchProgress">已导入 0 个账号</span></div>
@@ -787,7 +798,7 @@ function renderBatch(){
   $('batchMonthBtn').onclick=()=>setBatchRange('month');
   $('batchFile').onchange=batchImport;
   $('batchRunBtn').onclick=batchRun;
-  $('batchStopBtn').onclick=()=>{if(!batchState.running){toast('当前没有正在进行的查询');return;}batchState.running=false;toast('已请求停止，当前账号查询完成后中断');};
+  $('batchStopBtn').onclick=()=>{if(!batchState.running){toast('当前没有正在进行的查询');return;}batchState.running=false;toast('已请求停止，当前批次查询完成后中断');};
   $('batchExportBtn').onclick=batchExport;
 }
 
@@ -828,23 +839,25 @@ async function batchRun(){
   const total=batchState.accounts.length;
   const runBtn=$('batchRunBtn');runBtn.disabled=true;runBtn.textContent='查询中...';
   try{
-    for(let i=0;i<total;i++){
+    const batchSize=30;
+    for(let start=0;start<total;start+=batchSize){
       if(!batchState.running)break;
-      const acc=batchState.accounts[i];
-      $('batchProgress').textContent='查询中 '+(i+1)+' / '+total+'：'+acc.user;
-      $('batchBarFill').style.width=Math.round((i/total)*100)+'%';
+      const accounts=batchState.accounts.slice(start,start+batchSize);
+      $('batchProgress').textContent='查询中 '+(start+1)+'-'+Math.min(start+accounts.length,total)+' / '+total;
+      $('batchBarFill').style.width=Math.round((start/total)*100)+'%';
       try{
-        const r=await api('/batch/query',{method:'POST',body:JSON.stringify({user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et})});
-        batchState.rows.push(r.row);
+        const r=await api('/batch/query-many',{method:'POST',body:JSON.stringify({accounts,st,et})});
+        accounts.forEach((acc,i)=>batchState.rows.push((r.rows||[])[i]||{user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:'查询结果缺失',errorCode:'MISSING_RESULT'}));
       }catch(e){
-        batchState.rows.push({user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:e.message});
+        accounts.forEach(acc=>batchState.rows.push({user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:e.message,errorCode:'BATCH_REQUEST_FAILED'}));
       }
       $('batchResult').innerHTML=batchRowsHtml();
     }
-    $('batchBarFill').style.width=(batchState.running?'100%':$('batchBarFill').style.width);
+    $('batchBarFill').style.width=(batchState.rows.length===total?'100%':$('batchBarFill').style.width);
     const ok=batchState.rows.filter(r=>!r.error).length;
-    $('batchProgress').textContent='查询完成：成功 '+ok+' / '+batchState.rows.length;
-    toast('批量查询完成');
+    const stopped=batchState.rows.length<total,failed=batchFailureSummary(batchState.rows);
+    $('batchProgress').textContent=(stopped?'已停止：':'查询完成：')+'成功 '+ok+' / '+batchState.rows.length+(failed?'；失败原因：'+failed:'');
+    toast(stopped?'批量查询已停止':'批量查询完成');
   }finally{
     batchState.running=false;runBtn.disabled=false;runBtn.textContent='开始查询';
   }
@@ -1040,9 +1053,41 @@ function msMappingHtml(){
 }
 function msResultHtml(){
   const r=multiState.results;if(!r)return '';
-  const rows=(r.results||[]).map(x=>'<tr><td>'+esc(x.instance)+'</td><td>'+x.port+'</td><td class="mono">'+esc(x.user)+'</td><td>'+(x.ok?'<span class="tag ok">成功</span>':'<span class="tag err">失败</span>')+'</td><td>'+esc(x.message)+'</td></tr>').join('');
+  const rows=(r.results||[]).map(x=>{
+    const acc=multiState.accounts[x.accountIndex]||{};
+    const account=x.ok?'<span class="mono">'+esc(x.user)+'</span>'
+      :'<div style="display:grid;gap:6px;min-width:210px"><input data-ms-user value="'+esc(acc.user||x.user)+'" placeholder="账号">'
+        +'<input data-ms-pwd type="password" placeholder="新密码（留空沿用原密码）"></div>';
+    const action=x.ok?'<span class="muted">-</span>'
+      :'<button class="btn ghost" data-ms-retry-one data-index="'+x.accountIndex+'" data-instance="'+esc(x.instance)+'">修改并重试</button>';
+    return '<tr><td>'+esc(x.instance)+' <span class="muted">('+x.port+')</span></td><td>'+account+'</td><td>'
+      +(x.ok?'<span class="tag ok">成功</span>':'<span class="tag err">'+(x.retryable?'临时失败':'账号需修正')+'</span>')+'</td><td>'
+      +esc(x.message)+(x.attempts>1?'（已尝试 '+x.attempts+' 次）':'')+'</td><td>'+action+'</td></tr>';
+  }).join('');
   const skipped=r.skipped?'<span class="tag warn">'+r.skipped+' 个实例账号不足，未登录</span>':'';
-  return '<div class="row" style="margin-bottom:8px"><span class="tag '+(r.failed?'warn':'ok')+'">成功 '+r.success+' / '+r.total+'</span>'+skipped+'</div><table><thead><tr><th>实例</th><th>端口</th><th>账号</th><th>结果</th><th>说明</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  const retry=r.failed?'<button class="btn ghost" id="msRetryFailedBtn">仅重试失败账号</button>':'';
+  return '<div class="row" style="margin-bottom:8px"><span class="tag '+(r.failed?'warn':'ok')+'">成功 '+r.success+' / '+r.total+'</span>'+skipped+retry+'</div><table><thead><tr><th>实例</th><th>账号 / 新密码</th><th>结果</th><th>说明</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table>';
+}
+async function msLogin(retryOnly=false,selectedAccounts=null){
+  const failed=(multiState.results?.results||[]).filter(x=>!x.ok);
+  const accounts=selectedAccounts||(retryOnly
+    ? failed.map(x=>({...multiState.accounts[x.accountIndex],instance:x.instance,accountIndex:x.accountIndex}))
+    : multiState.accounts.slice(0,msTargets().length).map((a,i)=>({...a,accountIndex:i})));
+  if(!accounts.length){toast(retryOnly?'没有需要重试的账号':'请先导入账号并确认有运行中的实例');return;}
+  const btn=$('msLoginBtn'),retryBtn=$('msRetryFailedBtn');
+  if(btn)btn.disabled=true;if(retryBtn)retryBtn.disabled=true;
+  if(btn&&!retryOnly)btn.textContent='登录中...';
+  $('msResult').innerHTML='<span class="muted">正在'+(retryOnly?'重试':'并发登录')+' '+accounts.length+' 个实例，请稍候...</span>';
+  try{
+    const r=await api('/task/login-all',{method:'POST',body:JSON.stringify({accounts})});
+    if(retryOnly&&multiState.results){
+      const replacements=new Map((r.results||[]).map(x=>[x.instance+'|'+x.accountIndex,x]));
+      const results=multiState.results.results.map(x=>replacements.get(x.instance+'|'+x.accountIndex)||x);
+      multiState.results={...multiState.results,results,success:results.filter(x=>x.ok).length,failed:results.filter(x=>!x.ok).length,concurrency:r.concurrency};
+    }else multiState.results=r;
+    $('msResult').innerHTML=msResultHtml();toast((retryOnly?'重试':'登录')+'完成：成功 '+multiState.results.success+' / '+multiState.results.total);
+  }catch(e){$('msResult').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';toast('登录失败：'+e.message);}
+  finally{if(btn){btn.disabled=false;btn.textContent='一键登录所有实例';}}
 }
 async function renderMultiSync(){
   $('content').innerHTML=`
@@ -1090,15 +1135,17 @@ async function renderMultiSync(){
       toast('已导入 '+multiState.accounts.length+' 个账号');
     }catch(e){$('msImportInfo').innerHTML='<span class="tag err">导入失败：'+esc(e.message)+'</span>';toast('导入失败：'+e.message);}
   };
-  $('msLoginBtn').onclick=async()=>{
-    if(!multiState.accounts.length||!msTargets().length){toast('请先导入账号并确认有运行中的实例');return;}
-    const btn=$('msLoginBtn');btn.disabled=true;btn.textContent='登录中...';
-    $('msResult').innerHTML='<span class="muted">正在逐实例登录，请稍候...</span>';
-    try{const r=await api('/task/login-all',{method:'POST',body:JSON.stringify({accounts:multiState.accounts})});
-      multiState.results=r;$('msResult').innerHTML=msResultHtml();toast('登录完成：成功 '+r.success+' / '+r.total);
-    }catch(e){$('msResult').innerHTML='<span class="tag err">'+esc(e.message)+'</span>';toast('登录失败：'+e.message);}
-    finally{btn.disabled=false;btn.textContent='一键登录所有实例';}
-  };
+  $('msLoginBtn').onclick=()=>msLogin(false);
+  $('msResult').addEventListener('click',(e)=>{
+    if(e.target.closest('#msRetryFailedBtn')){msLogin(true);return;}
+    const b=e.target.closest('[data-ms-retry-one]');if(!b)return;
+    const row=b.closest('tr'),accountIndex=Number(b.dataset.index),old=multiState.accounts[accountIndex];
+    if(!old)return;
+    const user=row.querySelector('[data-ms-user]').value.trim(),newPwd=row.querySelector('[data-ms-pwd]').value;
+    if(!user){toast('账号不能为空');return;}
+    multiState.accounts[accountIndex]={...old,user,pwd:newPwd||old.pwd};
+    msLogin(true,[{...multiState.accounts[accountIndex],instance:b.dataset.instance,accountIndex}]);
+  });
   $('msRefreshBtn').onclick=async()=>{await refreshMsInstances();msPage=1;$('msMapping').innerHTML=msMappingHtml();$('msLoginBtn').disabled=!multiState.accounts.length||!msTargets().length;toast('实例列表已刷新');};
 }
 async function refreshMsSyncCard(){

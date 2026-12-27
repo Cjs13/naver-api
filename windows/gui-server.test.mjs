@@ -372,3 +372,25 @@ test('V11.20 console scheduler persists the multi-page acceleration checkbox, of
     assert.equal(bad.config.scheduler.pageParallel, false, 'non-boolean falls back to off');
   });
 });
+
+test('batch schedules preserve every imported account beyond the old 500-account limit', {concurrency: false}, async () => {
+  await withServer(async ({call}) => {
+    const accounts = Array.from({length: 750}, (_, i) => ({
+      user: `user-${i + 1}`,
+      pwd: `pwd-${i + 1}`,
+      owner: `owner-${i + 1}`,
+    }));
+    const schedule = {
+      id: 'all-accounts', enabled: true, time: '09:00', rangeMode: 'today',
+      st: '', et: '', exportPath: '', runner: '', accounts,
+    };
+    const saved = await call('/api/console/schedules', {schedules: [schedule]});
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    assert.equal(saved.schedules[0].accounts.length, 750, 'save response keeps every account');
+    assert.equal(saved.schedules[0].accounts.at(-1).user, 'user-750');
+
+    const config = await call('/api/console/config');
+    assert.equal(config.schedules[0].accounts.length, 750, 'persisted config keeps every account');
+    assert.equal(config.schedules[0].accounts.at(-1).pwd, 'pwd-750');
+  });
+});

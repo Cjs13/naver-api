@@ -16,7 +16,7 @@ import {
   taskStatus, taskLogin, taskLogout, taskList, taskTake, taskFetchPage, taskSubmitPage, taskSubmitAll,
   taskQueryStats, autoStatus, autoStart, autoStop, rushStatus, rushStart, rushStop,
   drainStatus, setDrainRoundRobin, taskSubmitStats,
-  batchAccountQuery,
+  batchAccountQuery, batchAccountQueryMany,
 } from './task-platform.mjs';
 import {parseAccountsXlsx, buildResultXlsx, buildExportFilename} from './account-xlsx.mjs';
 import {
@@ -470,6 +470,21 @@ app.post('/api/batch/query', {
     return {ok: false, row: withOwner({user, pwd, st, et, error: e?.detail || e?.code || e?.message || String(e)})};
   }
 });
+app.post('/api/batch/query-many', {
+  schema: {
+    body: {
+      type: 'object', additionalProperties: false, required: ['accounts', 'st', 'et'],
+      properties: {
+        accounts: {type: 'array', minItems: 1, maxItems: 10000, items: {
+          type: 'object', additionalProperties: false, required: ['user', 'pwd'],
+          properties: {user: {type: 'string', minLength: 1, maxLength: 200}, pwd: {type: 'string', minLength: 1, maxLength: 500}, owner: {type: 'string', maxLength: 200}},
+        }},
+        st: {type: 'string', minLength: 16, maxLength: 19},
+        et: {type: 'string', minLength: 16, maxLength: 19},
+      },
+    },
+  },
+}, async (req) => ({ok: true, ...(await batchAccountQueryMany(req.body.accounts, req.body.st, req.body.et))}));
 // 导出：把查询结果生成 xlsx，返回 base64 由前端下载。
 app.post('/api/batch/export', {
   schema: {
@@ -509,7 +524,7 @@ app.put('/api/batch-scheduler', {
         st: {type: 'string', maxLength: 19},
         et: {type: 'string', maxLength: 19},
         exportPath: {type: 'string', maxLength: 500},
-        accounts: {type: 'array', maxItems: 500, items: {
+        accounts: {type: 'array', items: {
           type: 'object', additionalProperties: true,
           properties: {user: {type: 'string'}, pwd: {type: 'string'}},
         }},
@@ -564,9 +579,15 @@ app.post('/api/task/login-all', {
     body: {
       type: 'object', additionalProperties: false, required: ['accounts'],
       properties: {
-        accounts: {type: 'array', minItems: 1, maxItems: 500, items: {
+        accounts: {type: 'array', minItems: 1, items: {
           type: 'object', additionalProperties: false, required: ['user', 'pwd'],
-          properties: {user: {type: 'string', minLength: 1, maxLength: 200}, pwd: {type: 'string', minLength: 1, maxLength: 500}, owner: {type: 'string', maxLength: 200}},
+          properties: {
+            user: {type: 'string', minLength: 1, maxLength: 200},
+            pwd: {type: 'string', minLength: 1, maxLength: 500},
+            owner: {type: 'string', maxLength: 200},
+            instance: {type: 'string', minLength: 1, maxLength: 200},
+            accountIndex: {type: 'integer', minimum: 0},
+          },
         }},
       },
     },

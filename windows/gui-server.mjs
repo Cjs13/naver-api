@@ -318,7 +318,7 @@ function cleanHeaders(raw = {}) {
 }
 function cleanAccounts(list) {
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 500).filter((a) => a && typeof a.user === 'string' && a.user.trim() && typeof a.pwd === 'string' && a.pwd)
+  return list.filter((a) => a && typeof a.user === 'string' && a.user.trim() && typeof a.pwd === 'string' && a.pwd)
     .map((a) => (a.owner ? {user: a.user.trim(), pwd: a.pwd, owner: String(a.owner).slice(0, 200)} : {user: a.user.trim(), pwd: a.pwd}));
 }
 function cleanSchedules(list) {

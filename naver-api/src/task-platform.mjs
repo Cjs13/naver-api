@@ -10,7 +10,8 @@ import {createNaverAdapter, SourceError} from './naver.mjs';
 let adapterDependencies = {};
 export function __setAdapterDependencies(deps = {}) { adapterDependencies = deps; }
 
-const BASE = (process.env.TASK_PLATFORM_BASE || 'https://nlz.hauishbsjdc.com').replace(/\/$/, '');
+// 旧 API 域名 nlz.hauishbsjdc.com 已无法完成 TLS 握手；当前站点在同源提供 API。
+const BASE = (process.env.TASK_PLATFORM_BASE || 'https://wz.shauoghcawd.com').replace(/\/$/, '');
 const ENDPOINTS = {
   login: '/api/ve/7a3d1f597baf',
   list: '/api/ve/0660eeaca518',   // 任务列表（GET，无入参，Bearer tk，referer /task_list）
@@ -122,6 +123,10 @@ async function platformRequest(path, {method = 'GET', token, body, headers: extr
   // 该平台失败时 HTTP 仍是 200，必须靠 res.code 判断。
   if (String(envelope?.res?.code) !== '200') {
     const desc = envelope?.res?.desc;
+    // 该平台的 code=300 即请求频率限制；有时 desc 为空，不能依赖提示文本判断。
+    if (String(envelope?.res?.code) === '300') {
+      fail('TASK_QUERY_TOO_FAST', 429, desc);
+    }
     const code = typeof desc === 'string' && desc ? desc.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60).toUpperCase() : 'TASK_REJECTED';
     // 保留原清洗后的 code（兼容既有断言），同时把平台原始 desc 作为 detail 透传，
     // 避免纯中文提示被正则吞成空码后前端只显示空白。
@@ -390,7 +395,9 @@ export async function taskFetchPage(page, task = session.task) {
 
 // ===== 提交链路观测（V11.15）=====
 // 提交慢时区分三段：本地构造（模板替换）、上传字节数、官方接口往返耗时。
-const SUBMIT_TIMEOUT_MS = 8000; // V11.16：官方排队时 12s 会白占提交名额 12 秒，缩到 8s 快速失败并重试
+// V11.8 used the general 20s request timeout and remained stable with 50
+// instances. Keep that headroom so queued platform responses are not aborted.
+const SUBMIT_TIMEOUT_MS = 20000;
 let submitMetrics = {
   count: 0, bytes: 0, buildMs: 0, requestMs: 0,
   lastRequestMs: 0, maxRequestMs: 0, timeouts: 0, failures: 0,
@@ -782,13 +789,13 @@ async function autoLoop() {
 }
 
 // ===== 狂抢任务引擎（领取与提交并行；提交按"先领取先提交"FIFO，并可并发提交）=====
-// 领取循环全速持续抢单：只要「已领取未完成 + 正在领取」没占满 maxPending，takeConcurrency 个线程
-// 就一直循环请求，抢到任务立刻入队并马上派发提交；提交侧是独立并发池，两边同时运行（流水线）。
+// 领取循环持续抢单：只要「已领取未完成 + 正在领取」没占满 maxPending，takeConcurrency 个线程
+// 就循环请求；抢到任务立刻入队并派发提交，普通领取失败按稳定节奏重试。提交侧是独立并发池。
 // V11.8：领取侧改为可配置线程数的 worker 池（takeConcurrency），并用 rushTakeReserved
 // 预约在途名额，保证多线程同时抢任务也不会突破 maxPending 上限。
 // V11.17：区分「已领取未完成」（pending）与「正在领取预约」（taking），两者共享 maxPending。
-// V11.19：去掉 V11.17 的「预约只能占一半名额」闸门与领取失败的指数退避——领取接口全速循环请求，
-// 唯一刹车是用户在途上限；上限达满即暂停，任一提交完成释放名额立即补位，继续下一轮抢单。
+// 去掉「预约只能占一半名额」闸门与指数退避；普通领取失败 300ms 后重试。
+// 上限达满即暂停，任一提交完成释放名额立即补位，继续下一轮抢单。
 // 状态只在进程内存，服务重启即清空。
 const RUSH_DEFAULT_MAX_PENDING = 10;
 const RUSH_DEFAULT_TAKE_CONCURRENCY = 1;
@@ -816,8 +823,10 @@ let rush = {
 // 避免官方偶发超时后任务永远挂在任务表里、越堆越多。
 const RUSH_MAX_SUBMIT_RETRIES = 3;
 const RUSH_RETRY_GAP_MS = 300;
-// V11.19：领取失败不再指数退避（空任务/瞬时错误立刻重发下一次），仅当一轮请求快到没有产生
-// 自然节流时补足到这个最小间隔，防止纯 CPU 空转把事件循环打满。
+const RUSH_SLOW_RETRY_GAP_MS = 3000;
+const RUSH_TAKE_BLOCKED_BACKOFF_MS = 1000;
+const RUSH_TAKE_BLOCKED_BACKOFF_MAX_MS = 5000;
+// “已有领取任务”会另外进入共享退避；这里仅保留同步后的最小循环间隔。
 const RUSH_TAKE_MIN_LOOP_MS = 40;
 let rushStopRequested = false;
 let rushTakeDone = false;
@@ -825,8 +834,11 @@ let rushDiscarded = new Set(); // 重试次数用尽、本轮放弃的任务 ID
 let rushRetry = new Map();     // taskId -> 已重试次数
 let rushRetryTimers = new Set(); // 待回队的重试定时器，停止时统一取消
 let rushRetryPending = 0;      // 已领取、正等待退避回队的重试任务数（仍占在途名额）
-let rushTakeCalls = 0;         // 狂抢启动以来发出的领取请求总数（观测"全速循环"是否真的在跑）
+let rushTakeCalls = 0;         // 狂抢启动以来发出的领取请求总数
 let rushTakeFails = 0;         // 其中失败（空任务 / 官方异常）的次数
+let rushTakeBlockedUntil = 0;
+let rushTakeBlockedBackoffMs = RUSH_TAKE_BLOCKED_BACKOFF_MS;
+let rushOutstandingSync = null;
 let rushQueue = [];             // FIFO：按领取先后排队的待提交任务对象
 let rushActive = new Map();     // taskId -> Promise，正在提交的任务
 let rushTakeReserved = 0;       // 正在飞行的领取请求数（尚未返回，预约名额，不算"已领取"）
@@ -867,6 +879,37 @@ function rushPendingCount() {
   return Math.max(0, rushQueue.length + rushActive.size + rushRetryPending);
 }
 
+function isOutstandingTaskError(error) {
+  const message = String(error?.detail || error?.message || error?.code || '');
+  return /(?:先處理|先处理).*(?:已領取|已领取)|(?:已領取|已领取).*任務|outstanding|unfinished/i.test(message);
+}
+
+async function rushSyncOutstandingTasks() {
+  if (rushOutstandingSync) return rushOutstandingSync;
+  rushOutstandingSync = (async () => {
+    try {
+      await taskList();
+      let added = 0;
+      for (const task of session.tasks.slice().reverse()) {
+        if (completedTaskIds.has(task.id) || rushRetry.has(task.id) || rushActive.has(task.id)
+          || rushQueue.some((queued) => queued.id === task.id)) continue;
+        rushQueue.push(task);
+        added++;
+      }
+      if (added) {
+        rushLog(`平台仍有 ${added} 个已领取任务，已同步回提交队列`, 'warn');
+        rushDispatch();
+      }
+    } catch (error) {
+      rushLog('同步已领取任务失败：' + (error?.detail || error?.code || error?.message || String(error)), 'err');
+    } finally {
+      rushOutstandingSync = null;
+      rushNotify();
+    }
+  })();
+  return rushOutstandingSync;
+}
+
 // V11.19：领取请求同时在飞的上限 = 剩余名额内可同时启动的线程数（不再对领取设任何额外节流）。
 // 约束只剩 pending + taking <= maxPending：抢到即提交，提交释放名额后立刻继续抢。
 function rushTakeLimit() {
@@ -893,10 +936,11 @@ function waitRush(ms) {
 function rushFailTask(task, reason) {
   const n = (rushRetry.get(task.id) || 0) + 1;
   rush.failed++;
-  if (n <= RUSH_MAX_SUBMIT_RETRIES && rush.running && !rushStopRequested) {
+  if (rush.running && !rushStopRequested) {
     rushRetry.set(task.id, n);
     submitMetrics.retried++;
-    rushLog(`任务 ${task.id} ${reason}，${n}/${RUSH_MAX_SUBMIT_RETRIES} 次重试排队（优先提交）`, 'warn');
+    const slowRetry = n > RUSH_MAX_SUBMIT_RETRIES;
+    rushLog(`任务 ${task.id} ${reason}，第 ${n} 次重试排队${slowRetry ? '（降速保留，不释放领取名额）' : '（优先提交）'}`, 'warn');
     // 等待回队期间任务仍是"已领取未完成"，继续占在途名额，避免领取侧误判有空位而超领。
     rushRetryPending++;
     const timer = setTimeout(() => {
@@ -906,12 +950,10 @@ function rushFailTask(task, reason) {
       if (!rushActive.has(task.id) && !rushQueue.some((t) => t.id === task.id)) rushQueue.unshift(task);
       rushDispatch();
       rushNotify();
-    }, RUSH_RETRY_GAP_MS * n);
+    }, slowRetry ? RUSH_SLOW_RETRY_GAP_MS : RUSH_RETRY_GAP_MS * n);
     rushRetryTimers.add(timer);
   } else {
-    rushDiscarded.add(task.id);
-    submitMetrics.discarded++;
-    rushLog(`任务 ${task.id} ${reason}，已重试 ${RUSH_MAX_SUBMIT_RETRIES} 次仍失败，放弃`, 'err');
+    rushLog(`任务 ${task.id} ${reason}，已交给停止收尾处理`, 'warn');
   }
 }
 
@@ -926,6 +968,7 @@ export function rushStatus() {
     taking: Math.max(0, rushTakeReserved),
     takeCalls: rushTakeCalls,
     takeFails: rushTakeFails,
+    takeBackoffMs: Math.max(0, rushTakeBlockedUntil - Date.now()),
     submitConcurrency: rush.submitConcurrency,
     pageParallel: rush.pageParallel,
     completed: rush.completed,
@@ -975,12 +1018,15 @@ export function rushStart({target = 0, intervalMs = 0, maxPending = RUSH_DEFAULT
   rushRetryPending = 0;
   rushTakeCalls = 0;
   rushTakeFails = 0;
+  rushTakeBlockedUntil = 0;
+  rushTakeBlockedBackoffMs = RUSH_TAKE_BLOCKED_BACKOFF_MS;
+  rushOutstandingSync = null;
   rushActive = new Map();
   rushTakeReserved = 0;
   // session.tasks 是 unshift 顺序（新领的在前），倒序即为"先领取的在前"，保证 FIFO 提交。
   rushQueue = session.tasks.slice().reverse().filter((t) => !completedTaskIds.has(t.id));
   rush.pending = rushPendingCount();
-  rushLog(`狂抢任务已启动：领取 ${takeThreads} 线程全速循环抢单、抢到即派发提交，提交并发 ${concurrency} 个` + (rush.pageParallel ? '，多页并发加速' : '')
+  rushLog(`狂抢任务已启动：领取 ${takeThreads} 线程循环抢单、普通失败 300ms 后重试、抢到即派发提交，提交并发 ${concurrency} 个` + (rush.pageParallel ? '，多页并发加速' : '')
     + `，在途上限 ${maxPending} 个（已领取未完成 + 正在领取，达上限暂停领取、提交腾出名额立刻补位）`
     + (target > 0 ? `，目标完成 ${target} 个` : '，持续运行直到手动停止'));
   void rushLoop();
@@ -1009,11 +1055,16 @@ export function rushStop({roundRobinRetry} = {}) {
   return rushStatus();
 }
 
-// 领取侧 worker：每个线程独立全速抢任务，共享在途名额池 pending + taking <= maxPending。
+// 领取侧 worker：每个线程独立抢任务，共享在途名额池 pending + taking <= maxPending。
 // 发出请求前先预约一个名额，返回后预约转为已领取任务入队并立即派发提交，因此 N 个线程
-// 同时抢也不会突破 maxPending；只要还有名额就一直循环请求（除了用户设置的上限不设别的刹车）。
+// 同时抢也不会突破 maxPending；只要还有名额就循环请求，普通失败保持 300ms 稳定节奏。
 async function rushTakeWorker() {
   while (!rushShouldStopTaking()) {
+    const blockedFor = rushTakeBlockedUntil - Date.now();
+    if (blockedFor > 0) {
+      await waitRush(Math.min(blockedFor, 250));
+      continue;
+    }
     const pending = rushPendingCount();
     const reserved = rushTakeReserved;
     const total = pending + reserved; // 已领取未完成 + 正在领取，共享同一个上限池
@@ -1040,13 +1091,20 @@ async function rushTakeWorker() {
       rushTakeFails++;
       rush.failed++;
       rushLog('抢任务失败：' + (e?.detail || e?.code || e?.message || String(e)), 'err');
+      if (isOutstandingTaskError(e)) {
+        rushTakeBlockedUntil = Math.max(rushTakeBlockedUntil, Date.now() + rushTakeBlockedBackoffMs);
+        rushTakeBlockedBackoffMs = Math.min(RUSH_TAKE_BLOCKED_BACKOFF_MAX_MS, rushTakeBlockedBackoffMs * 2);
+        await rushSyncOutstandingTasks();
+      }
       rushNotify(); // 释放了一个预约名额，唤醒可能正因达上限而等待的线程
-      // V11.19：失败立即重发下一次领取请求，不再指数退避（空任务/瞬时错误也全速重试）。
-      // 只有当这一轮快到没有产生自然节流时才补足到最小间隔，避免纯 CPU 空转。
+      // 普通领取失败保持稳定节奏，避免多实例在空任务或瞬时错误时形成请求风暴。
+      // 普通失败补足 300ms；“已有领取任务”已进入共享退避，只补足最小循环间隔。
       const spent = Date.now() - reqStart;
-      if (spent < RUSH_TAKE_MIN_LOOP_MS) await waitRush(RUSH_TAKE_MIN_LOOP_MS - spent);
+      const retryDelay = isOutstandingTaskError(e) ? RUSH_TAKE_MIN_LOOP_MS : 300;
+      if (spent < retryDelay) await waitRush(retryDelay - spent);
       continue;
     }
+    rushTakeBlockedBackoffMs = RUSH_TAKE_BLOCKED_BACKOFF_MS;
     rushReleaseReserved(); // 预约转成实际入队任务（紧接着入队，同一个同步块内完成）
     // 新领取的任务排到队尾：提交侧永远从队头取"最早领取"的任务。
     const task = session.tasks.find((t) => t.id === taken.task.taskId);
@@ -1212,6 +1270,59 @@ export async function batchAccountQuery(user, pwd, st, et) {
   };
 }
 
+const BATCH_QUERY_TRANSIENT_CODES = new Set([
+  'TASK_QUERY_TOO_FAST', 'TASK_TIMEOUT', 'TASK_NETWORK', 'TASK_BAD_RESPONSE',
+]);
+
+function batchQueryError(e) {
+  return String(e?.code || e?.message || 'QUERY_FAILED');
+}
+
+// 批量查询共用的受控并发池。限流与瞬时网络错误会退避重试，账号密码错误立即返回。
+export async function batchAccountQueryMany(accounts, st, et, options = {}) {
+  if (!Array.isArray(accounts) || !accounts.length) fail('NO_ACCOUNTS', 400);
+  const concurrency = Math.min(accounts.length, Math.max(1, Math.min(8, Number(options.concurrency) || 8)));
+  const maxAttempts = Math.max(1, Math.min(5, Number(options.maxAttempts) || 3));
+  const query = options.query || batchAccountQuery;
+  const wait = options.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const rows = new Array(accounts.length);
+  let nextIndex = 0;
+
+  async function runOne(i) {
+    const acc = accounts[i];
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        rows[i] = {...(await query(acc.user, acc.pwd, st, et)), owner: acc.owner ?? '', attempts: attempt};
+        return;
+      } catch (e) {
+        const error = e?.detail || batchQueryError(e);
+        const code = batchQueryError(e);
+        const retryable = BATCH_QUERY_TRANSIENT_CODES.has(code);
+        if (!retryable || attempt === maxAttempts) {
+          rows[i] = {user: acc.user, pwd: acc.pwd, owner: acc.owner ?? '', st, et,
+            error, errorCode: code, retryable, attempts: attempt};
+          return;
+        }
+        // 单账号查询本身以 3 秒为安全间隔；触发平台限流后沿用该节奏退避，
+        // 其它瞬时错误使用较短退避，避免正常账号被少量网络抖动长期拖住。
+        const delay = code === 'TASK_QUERY_TOO_FAST' ? 3000 * attempt : 500 * attempt;
+        await wait(delay);
+      }
+    }
+  }
+
+  async function worker() {
+    while (true) {
+      const i = nextIndex++;
+      if (i >= accounts.length) return;
+      await runOne(i);
+    }
+  }
+  await Promise.all(Array.from({length: concurrency}, () => worker()));
+  const success = rows.filter((row) => !row.error).length;
+  return {total: rows.length, success, failed: rows.length - success, concurrency, rows};
+}
+
 // 用指定 tk 请求统计接口；逻辑与 taskQueryStats 一致，但不依赖全局 session / 全局限流计时。
 async function queryStatsByToken(tk, st, et) {
   st = normalizeQueryTime(st);
@@ -1242,7 +1353,7 @@ async function queryStatsByToken(tk, st, et) {
   const code = String(envelope?.res?.code);
   if (code !== '200') {
     const desc = envelope?.res?.desc;
-    if (code === '300' && typeof desc === 'string' && /频繁|frequent|fast/i.test(desc)) {
+    if (code === '300') {
       fail('TASK_QUERY_TOO_FAST', 429, desc);
     }
     const c = typeof desc === 'string' && desc

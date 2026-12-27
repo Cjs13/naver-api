@@ -101,13 +101,16 @@ test('runBatchOnce isolates failing accounts', async () => {
     exportPath: dir, runner: 'batchrun',
     accounts: [{user: 'ok', pwd: 'p'}, {user: 'bad', pwd: 'p'}],
   };
+  let badAttempts = 0;
   const result = await sched.runBatchOnce(cfg, {
-    query: async (user) => { if (user === 'bad') throw new Error('TASK_QUERY_TOO_FAST'); return {user, pwd: 'p', total: 1, completed: 1, rate: '100.00%'}; },
+    query: async (user) => { if (user === 'bad') { badAttempts++; throw new Error('TASK_QUERY_TOO_FAST'); } return {user, pwd: 'p', total: 1, completed: 1, rate: '100.00%'}; },
+    wait: async () => {},
     write: () => {},
   });
   assert.equal(result.total, 2);
   assert.equal(result.success, 1);
   assert.equal(result.failed, 1);
+  assert.equal(badAttempts, 3);
 });
 
 test('V11.9 multiple batch schedules are configurable, readable and each fired once', async () => {

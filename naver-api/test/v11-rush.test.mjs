@@ -25,6 +25,7 @@ let maxConcurrentTakes = 0;
 let submitDelayMs = 80;
 let submitFailFirst = 0; // V11.16：前 N 次提交只给 page complete，用于验证失败重试
 let takeInvalidFirst = 0; // V11.19：前 N 次领取返回空任务（TASK_INVALID），验证失败立刻重试而非退避
+let takeOutstandingRejectFirst = 0;
 let delayJitter = false;  // V11.19：给 mock 延迟加确定性错峰，模拟真实官方 RTT 抖动，避免等延迟造成的假同步波峰
 let slowPageMs = 0;      // V11.16：page 1 额外延迟，用于验证慢页不拖住整个任务
 let activeSubmits = 0;
@@ -45,6 +46,10 @@ mock.get('/api/ve/362b39b733dd', async () => {
   if (takeInvalidFirst > 0) {
     takeInvalidFirst--;
     return {res: {code: '200', desc: null}, output: {}};
+  }
+  if (takeOutstandingRejectFirst > 0) {
+    takeOutstandingRejectFirst--;
+    return {res: {code: '300', desc: '請先處理已領取的任務'}, output: {}};
   }
   const id = 'RUSH' + (++takeCount);
   return {res: {code: '200', desc: null}, output: {
@@ -419,7 +424,7 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
       }
     });
 
-    await t.test('V11.19 take failures retry immediately without exponential backoff', async () => {
+    await t.test('take failures use the stable V11.8 retry cadence', async () => {
       await task.taskLogin('tester', 'right');
       takeCount = 0;
       submitLog.length = 0;
@@ -434,12 +439,50 @@ test('rush mode runs taking and multi-threaded submitting in parallel with a 10-
         const s = task.rushStatus();
         assert.equal(s.takeFails >= 3, true, 'invalid takes are counted as failures, got ' + s.takeFails);
         assert.ok(s.takeCalls >= 4, 'take loop keeps firing: 3 failures + at least 1 success, got ' + s.takeCalls);
-        assert.ok(firstSubmitMs < 1000, 'first submit starts right after immediate retries, took ' + firstSubmitMs + 'ms');
+        assert.ok(firstSubmitMs >= 800 && firstSubmitMs < 1600,
+          'three failed takes are paced near 300ms each before recovery, took ' + firstSubmitMs + 'ms');
       } finally {
         task.rushStop();
         await waitFor(() => !task.rushStatus().running);
         takeInvalidFirst = 0;
         submitDelayMs = 80;
+      }
+    });
+
+    await t.test('outstanding-task rejection applies shared backoff instead of hammering take', async () => {
+      await task.taskLogin('tester', 'right');
+      takeCount = 0;
+      takeOutstandingRejectFirst = 20;
+      try {
+        await task.rushStart({maxPending: 10, takeConcurrency: 10, submitConcurrency: 10});
+        await new Promise((r) => setTimeout(r, 350));
+        const s = task.rushStatus();
+        assert.ok(s.takeCalls <= 10, 'one initial wave only, got ' + s.takeCalls);
+        assert.ok(s.takeBackoffMs > 0, 'shared take backoff is visible in status');
+        assert.equal(s.completed, 0);
+      } finally {
+        takeOutstandingRejectFirst = 0;
+        task.rushStop({roundRobinRetry: false});
+        await waitFor(() => !task.rushStatus().running);
+      }
+    });
+
+    await t.test('submit failures beyond the fast retry budget stay pending and eventually recover', async () => {
+      await task.taskLogin('tester', 'right');
+      takeCount = 0;
+      submitLog.length = 0;
+      submitFailFirst = 8;
+      try {
+        await task.rushStart({maxPending: 1, takeConcurrency: 1, submitConcurrency: 1, pageParallel: false});
+        await waitFor(() => task.rushStatus().completed >= 1, 12000);
+        const s = task.rushStatus();
+        assert.ok(s.submit.retried >= 4, 'slow retry path was exercised');
+        assert.equal(s.discarded, 0, 'an acquired task is never released as discarded');
+        assert.equal(s.pending <= 1, true);
+      } finally {
+        submitFailFirst = 0;
+        task.rushStop({roundRobinRetry: false});
+        await waitFor(() => !task.rushStatus().running, 15000);
       }
     });
 

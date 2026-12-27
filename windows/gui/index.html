@@ -190,7 +190,7 @@ html.modal-open,body.modal-open{overflow:hidden}
     <div class="field"><label>提交并发（1~20）</label><input id="rmSubmit" type="number" min="1" max="20" value="10"></div>
     <!-- V11.14：目标数量 / 任务间隔不再展示，固定默认 0（不限、无间隔）。 -->
     <input id="rmTarget" type="hidden" value="0"><input id="rmInterval" type="hidden" value="0">
-    <label class="chkline"><input type="checkbox" id="rmPageParallel" checked> 多页并发加速（同一任务多个页面一次并发提交）</label>
+    <label class="chkline"><input type="checkbox" id="rmPageParallel"> 多页并发加速（同一任务多个页面一次并发提交，默认关闭）</label>
   </div>
   <div class="row"><button class="ghost" id="rmCancel">取消</button><button class="danger" id="rmOk">确认开启</button></div>
 </div></div>
@@ -789,10 +789,44 @@ function gMsMappingHtml(){
 }
 function gMsResultHtml(){
   const r=P.results;if(!r)return '';
-  const rows=(r.results||[]).map(x=>'<tr><td>'+esc(x.instance)+'</td><td>'+x.port+'</td><td class="mono">'+esc(x.user)+'</td><td>'+(x.ok?gTag('成功','ok'):gTag('失败','err'))+'</td><td>'+esc(x.message)+'</td></tr>').join('');
+  const rows=(r.results||[]).map(x=>{
+    const acc=P.accounts[x.accountIndex]||{};
+    const account=x.ok?'<span class="mono">'+esc(x.user)+'</span>'
+      :'<div style="display:grid;gap:6px;min-width:210px"><input data-ms-user value="'+esc(acc.user||x.user)+'" placeholder="账号">'
+        +'<input data-ms-pwd type="password" placeholder="新密码（留空沿用原密码）"></div>';
+    const action=x.ok?'<span class="hint">-</span>'
+      :'<button class="mini ghost" data-ms-retry-one data-index="'+x.accountIndex+'" data-instance="'+esc(x.instance)+'">修改并重试</button>';
+    return '<tr><td>'+esc(x.instance)+' <span class="hint">('+x.port+')</span></td><td>'+account+'</td><td>'
+      +(x.ok?gTag('成功','ok'):gTag(x.retryable?'临时失败':'账号需修正','err'))+'</td><td>'+esc(x.message)
+      +(x.attempts>1?'（已尝试 '+x.attempts+' 次）':'')+'</td><td>'+action+'</td></tr>';
+  }).join('');
   return '<div class="row" style="margin-bottom:8px">'+gTag('成功 '+r.success+' / '+r.total,r.failed?'warn':'ok')+
-    (r.skipped?gTag(r.skipped+' 个实例账号不足，未登录','warn'):'')+'</div>'+
-    '<table><thead><tr><th>实例</th><th>端口</th><th>账号</th><th>结果</th><th>说明</th></tr></thead><tbody>'+rows+'</tbody></table>';
+    (r.skipped?gTag(r.skipped+' 个实例账号不足，未登录','warn'):'')+
+    (r.failed?'<button class="mini ghost" id="msRetryFailedBtn">仅重试失败账号</button>':'')+'</div>'+
+    '<table><thead><tr><th>实例</th><th>账号 / 新密码</th><th>结果</th><th>说明</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table>';
+}
+async function gMsLogin(retryOnly=false,selectedAccounts=null){
+  const failed=(P.results?.results||[]).filter(x=>!x.ok);
+  const accounts=selectedAccounts||(retryOnly
+    ? failed.map(x=>({...P.accounts[x.accountIndex],instance:x.instance,accountIndex:x.accountIndex}))
+    : P.accounts.slice(0,gMsTargets().length).map((a,i)=>({...a,accountIndex:i})));
+  if(!accounts.length){toast(retryOnly?'没有需要重试的账号':'请先导入账号并确认有运行中的实例','err');return;}
+  const btn=$('msLoginBtn'),retryBtn=$('msRetryFailedBtn');
+  if(btn)btn.disabled=true;if(retryBtn)retryBtn.disabled=true;
+  if(btn&&!retryOnly)btn.textContent='登录中...';
+  $('msResult').innerHTML='<span class="hint">正在'+(retryOnly?'重试':'并发登录')+' '+accounts.length+' 个实例，请稍候...</span>';
+  try{
+    const r=await proxy('POST','/api/task/login-all',{accounts});
+    if(retryOnly&&P.results){
+      const replacements=new Map((r.results||[]).map(x=>[x.instance+'|'+x.accountIndex,x]));
+      const results=P.results.results.map(x=>replacements.get(x.instance+'|'+x.accountIndex)||x);
+      P.results={...P.results,results,success:results.filter(x=>x.ok).length,failed:results.filter(x=>!x.ok).length,concurrency:r.concurrency};
+    }else P.results=r;
+    $('msResult').innerHTML=gMsResultHtml();
+    toast((retryOnly?'重试':'登录')+'完成：成功 '+P.results.success+' / '+P.results.total,P.results.failed?'err':'ok');
+    log('总控台账号同步登录：'+P.results.success+'/'+P.results.total,P.results.failed?'err':'ok');
+  }catch(e){$('msResult').innerHTML=gTag(e.message,'err');toast('登录失败: '+e.message,'err');}
+  finally{if(btn){btn.disabled=false;btn.textContent='一键登录所有实例';}}
 }
 async function renderSyncPanel(c){
   $('panelBody').innerHTML=
@@ -825,17 +859,17 @@ async function renderSyncPanel(c){
       toast('已导入 '+P.accounts.length+' 个账号','ok');
     }catch(e){$('msImportInfo').innerHTML=gTag('导入失败：'+e.message,'err');toast('导入失败: '+e.message,'err');}
   };
-  $('msLoginBtn').onclick=async()=>{
-    if(!P.accounts.length||!gMsTargets().length){toast('请先导入账号并确认有运行中的实例','err');return;}
-    const btn=$('msLoginBtn');btn.disabled=true;btn.textContent='登录中...';
-    $('msResult').innerHTML='<span class="hint">正在逐实例登录，请稍候...</span>';
-    try{
-      const r=await proxy('POST','/api/task/login-all',{accounts:P.accounts});
-      P.results=r;$('msResult').innerHTML=gMsResultHtml();
-      toast('登录完成：成功 '+r.success+' / '+r.total,'ok');log('总控台一键登录全部实例：'+r.success+'/'+r.total,'ok');
-    }catch(e){$('msResult').innerHTML=gTag(e.message,'err');toast('登录失败: '+e.message,'err');}
-    finally{btn.disabled=false;btn.textContent='一键登录所有实例';}
-  };
+  $('msLoginBtn').onclick=()=>gMsLogin(false);
+  $('msResult').addEventListener('click',(e)=>{
+    if(e.target.closest('#msRetryFailedBtn')){gMsLogin(true);return;}
+    const b=e.target.closest('[data-ms-retry-one]');if(!b)return;
+    const row=b.closest('tr'),accountIndex=Number(b.dataset.index),old=P.accounts[accountIndex];
+    if(!old)return;
+    const user=row.querySelector('[data-ms-user]').value.trim(),newPwd=row.querySelector('[data-ms-pwd]').value;
+    if(!user){toast('账号不能为空','err');return;}
+    P.accounts[accountIndex]={...old,user,pwd:newPwd||old.pwd};
+    gMsLogin(true,[{...P.accounts[accountIndex],instance:b.dataset.instance,accountIndex}]);
+  });
   $('msRefreshBtn').onclick=()=>{openPanel('sync');toast('实例列表已刷新');};
 }
 // ---- 弹窗 4：批量查询定时任务（可定多个）----
@@ -977,12 +1011,20 @@ function gBqRowsHtml(){
   const body=BQ.rows.map((r,i)=>{
     const rate=parseFloat(r.rate);
     const cls=rate>=80?'ok':(rate>=50?'warn':'err');
+    const retried=Number(r.attempts)>1?'（重试 '+(Number(r.attempts)-1)+' 次）':'';
+    const errorTitle=[r.errorCode,r.error].filter(Boolean).join('：');
     return '<tr><td>'+(i+1)+'</td><td class="mono">'+esc(r.user)+'</td><td class="mono">'+esc(r.pwd)+'</td><td>'+esc(r.owner||'-')+'</td>'+
       '<td>'+(r.error?'—':esc(String(r.completed??0)))+'</td><td>'+(r.error?'—':esc(String(r.total??0)))+'</td>'+
       '<td>'+(r.error?'—':gTag(r.rate,cls))+'</td><td>'+esc((r.st||'')+' ~ '+(r.et||''))+'</td>'+
-      '<td>'+(r.error?'<span title="'+esc(r.error)+'">'+gTag('失败','err')+'</span>':gTag('成功','ok'))+'</td></tr>';
+      '<td>'+(r.error?'<span title="'+esc(errorTitle)+'">'+gTag('失败'+retried,'err')+'</span>':gTag('成功'+retried,'ok'))+'</td></tr>';
   }).join('');
   return head+body+'</tbody></table>';
+}
+function gBqFailureSummary(rows){
+  const labels={TASK_QUERY_TOO_FAST:'平台限流',TASK_TIMEOUT:'查询超时',TASK_NETWORK:'网络错误',TASK_BAD_RESPONSE:'响应异常',USER_OR_PWD_ERROR:'账号或密码错误',TASK_NO_TOKEN:'登录失败'};
+  const counts={};
+  rows.filter(r=>r.error).forEach(r=>{const key=labels[r.errorCode]||r.errorCode||r.error||'未知错误';counts[key]=(counts[key]||0)+1;});
+  return Object.entries(counts).map(([k,v])=>k+' '+v).join('，');
 }
 function gBqSetRange(mode){
   const n=new Date();
@@ -1006,7 +1048,7 @@ async function renderBatchQueryPanel(){
     '<div class="row"><div class="field"><label>起始时间</label><input id="bqSt" type="datetime-local" step="1" value="'+esc(def.st)+'"></div>'+
     '<div class="field"><label>结束时间</label><input id="bqEt" type="datetime-local" step="1" value="'+esc(def.et)+'"></div>'+
     '<button class="btn ghost" id="bqTodayBtn">今天</button><button class="btn ghost" id="bqMonthBtn">本月</button></div>'+
-    '<div class="note">通过运行中的实例逐账号串行查询：每个账号会先用其账号密码登录再查询，不占用「任务平台」当前登录态。</div></div>'+
+    '<div class="note">通过运行中的实例受控并发查询：默认同时处理 8 个账号，平台限流、超时和网络错误会自动退避重试，不占用「任务平台」当前登录态。</div></div>'+
     '<div class="psec"><h4>3. 开始查询</h4>'+
     '<div class="row"><button class="btn" id="bqRunBtn">开始查询</button><button class="btn ghost" id="bqStopBtn">停止</button><span class="hint" id="bqProgress">已导入 '+BQ.accounts.length+' 个账号</span></div>'+
     '<div style="margin-top:10px;height:8px;background:var(--line);border-radius:4px;overflow:hidden"><div id="bqBarFill" style="height:100%;width:0;background:var(--brand)"></div></div></div>'+
@@ -1032,7 +1074,7 @@ async function renderBatchQueryPanel(){
     }
   };
   $('bqRunBtn').onclick=()=>gBqRun();
-  $('bqStopBtn').onclick=()=>{if(!BQ.running){toast('当前没有正在进行的查询');return;}BQ.running=false;toast('已请求停止，当前账号查询完成后中断');};
+  $('bqStopBtn').onclick=()=>{if(!BQ.running){toast('当前没有正在进行的查询');return;}BQ.running=false;toast('已请求停止，当前批次查询完成后中断');};
   $('bqExportBtn').onclick=()=>gBqExport();
 }
 async function gBqRun(){
@@ -1045,21 +1087,23 @@ async function gBqRun(){
   const total=BQ.accounts.length;
   const runBtn=$('bqRunBtn');if(runBtn){runBtn.disabled=true;runBtn.textContent='查询中...';}
   try{
-    for(let i=0;i<total;i++){
+    const batchSize=30;
+    for(let start=0;start<total;start+=batchSize){
       if(!BQ.running)break;
-      const acc=BQ.accounts[i];
-      gBqProgress('查询中 '+(i+1)+' / '+total+'：'+acc.user,i/total);
+      const accounts=BQ.accounts.slice(start,start+batchSize);
+      gBqProgress('查询中 '+(start+1)+'-'+Math.min(start+accounts.length,total)+' / '+total,start/total);
       try{
-        const d=await proxy('POST','/api/batch/query',{user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et});
-        BQ.rows.push(d.row||{user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:d.error||'查询失败'});
+        const d=await proxy('POST','/api/batch/query-many',{accounts,st,et});
+        accounts.forEach((acc,i)=>BQ.rows.push((d.rows||[])[i]||{user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:'查询结果缺失',errorCode:'MISSING_RESULT'}));
       }catch(e){
-        BQ.rows.push({user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:e.message});
+        accounts.forEach(acc=>BQ.rows.push({user:acc.user,pwd:acc.pwd,owner:acc.owner||'',st,et,error:e.message,errorCode:'BATCH_REQUEST_FAILED'}));
       }
       if($('bqResult'))$('bqResult').innerHTML=gBqRowsHtml();
     }
     const ok=BQ.rows.filter(r=>!r.error).length;
     const stopped=BQ.rows.length<total;
-    gBqProgress((stopped?'已停止：':'查询完成：')+'成功 '+ok+' / '+BQ.rows.length,BQ.rows.length/total);
+    const failed=gBqFailureSummary(BQ.rows);
+    gBqProgress((stopped?'已停止：':'查询完成：')+'成功 '+ok+' / '+BQ.rows.length+(failed?'；失败原因：'+failed:''),BQ.rows.length/total);
     toast(stopped?'批量查询已停止':'批量查询完成',stopped?'':'ok');
     log('总控台批量查询：成功 '+ok+' / '+BQ.rows.length,ok?'ok':'');
   }finally{

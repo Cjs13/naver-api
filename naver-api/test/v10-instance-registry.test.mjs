@@ -76,3 +76,74 @@ test('loginAllInstances rejects empty accounts and no running instances', async 
     fetch: fakeFetch, instances: list.map((x) => ({...x, running: false})),
   }), /NO_RUNNING_INSTANCES/);
 });
+
+test('loginAllInstances uses bounded concurrency, isolates failures and preserves mapping order', async () => {
+  const instances = Array.from({length: 12}, (_, i) => {
+    const instance = `parallel-${i + 1}`;
+    const dataRoot = stateDir;
+    mkdirSync(join(dataRoot, instance), {recursive: true});
+    writeFileSync(join(dataRoot, instance, 'admin-token.txt'), `tok-${instance}`);
+    return {instance, port: 18100 + i, running: true, hasToken: true, dataRoot};
+  });
+  const accounts = instances.map((_, i) => ({user: `user-${i + 1}`, pwd: `pwd-${i + 1}`}));
+  let active = 0, maxActive = 0;
+  const parallelFetch = async (url) => {
+    const port = Number(/:(\d+)\//.exec(url)?.[1]);
+    active++;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 5 + ((18112 - port) % 4) * 5));
+    active--;
+    if (port === 18104) return {ok: false, status: 401, json: async () => ({error: {message: 'bad credentials'}})};
+    return {ok: true, status: 200, json: async () => ({ok: true})};
+  };
+
+  const r = await reg.loginAllInstances(accounts, {fetch: parallelFetch, instances, concurrency: 4});
+  assert.equal(r.concurrency, 4);
+  assert.equal(maxActive, 4, 'login requests use the configured bounded concurrency');
+  assert.equal(r.success, 11);
+  assert.equal(r.failed, 1);
+  assert.deepEqual(r.results.map((x) => x.instance), instances.map((x) => x.instance), 'completion timing does not reorder mappings');
+  assert.equal(r.results[4].message, 'bad credentials');
+  assert.equal(r.results[5].ok, true, 'one failed instance does not stop later logins');
+});
+
+test('loginAllInstances retries transient errors but not credential errors', async () => {
+  const instances = [
+    {instance: 'app1', port: 18081, running: true, hasToken: true, dataRoot: stateDir},
+    {instance: 'app2', port: 18082, running: true, hasToken: true, dataRoot: stateDir},
+  ];
+  const attempts = new Map();
+  const retryFetch = async (url) => {
+    const port = Number(/:(\d+)\//.exec(url)?.[1]);
+    attempts.set(port, (attempts.get(port) || 0) + 1);
+    if (port === 18081 && attempts.get(port) < 3) return {ok: false, status: 503, json: async () => ({message: 'busy'})};
+    if (port === 18082) return {ok: false, status: 401, json: async () => ({error: {message: 'wrong password'}})};
+    return {ok: true, status: 200, json: async () => ({ok: true})};
+  };
+  const r = await reg.loginAllInstances([{user: 'u1', pwd: 'p1'}, {user: 'u2', pwd: 'bad'}], {fetch: retryFetch, instances});
+  assert.equal(r.results[0].ok, true);
+  assert.equal(r.results[0].attempts, 3, 'temporary server error is retried twice');
+  assert.equal(r.results[1].ok, false);
+  assert.equal(r.results[1].attempts, 1, 'credential error is not retried');
+  assert.equal(r.results[1].retryable, false);
+});
+
+test('targeted retry logs the corrected account back into its original instance', async () => {
+  const instances = [
+    {instance: 'app1', port: 18081, running: true, hasToken: true, dataRoot: stateDir},
+    {instance: 'app2', port: 18082, running: true, hasToken: true, dataRoot: stateDir},
+  ];
+  let calledUrl = '', calledBody = null;
+  const targetedFetch = async (url, opts) => {
+    calledUrl = url;
+    calledBody = JSON.parse(opts.body);
+    return {ok: true, status: 200, json: async () => ({ok: true})};
+  };
+  const r = await reg.loginAllInstances([
+    {user: 'corrected-user', pwd: 'corrected-password', instance: 'app2', accountIndex: 17},
+  ], {fetch: targetedFetch, instances});
+  assert.match(calledUrl, /:18082\/api\/task\/login$/, 'retry stays on app2 instead of remapping to app1');
+  assert.deepEqual(calledBody, {user: 'corrected-user', pwd: 'corrected-password'});
+  assert.equal(r.results[0].instance, 'app2');
+  assert.equal(r.results[0].accountIndex, 17);
+});

@@ -103,8 +103,11 @@ test('buildExportFilename uses query range and total completed, sanitizing Windo
 
 // ---- batchAccountQuery：局部 tk，不污染全局 session ----
 const mock = Fastify({logger: false});
+let rateLimitedLoginCalls = 0;
 mock.post('/api/ve/7a3d1f597baf', async (req) => {
   if (req.body?.pwd === 'wrong') return {res: {code: '401', desc: 'user or pwd error'}, output: null};
+  if (req.body?.pwd === 'limited' && ++rateLimitedLoginCalls < 3) return {res: {code: '300', desc: '請不要頻繁請求'}, output: null};
+  if (req.body?.pwd === 'limited-empty' && ++rateLimitedLoginCalls < 3) return {res: {code: '300', desc: null}, output: null};
   return {res: {code: '200', desc: null}, output: {tk: 'tk-' + req.body?.user, ul: 1}};
 });
 mock.get('/api/ve/90e72d64ee30', async (req) => {
@@ -139,6 +142,83 @@ test('batchAccountQuery rejects login failure without poisoning session', async 
     (e) => /USER_OR_PWD_ERROR|401/.test(e?.code || e?.message || '')
   );
   assert.equal(task.taskStatus().loggedIn, false);
+});
+
+test('batchAccountQueryMany limits concurrency and preserves input order', async () => {
+  const accounts = Array.from({length: 8}, (_, i) => ({user: String(i), pwd: 'p', owner: 'o' + i}));
+  let active = 0;
+  let maxActive = 0;
+  const result = await task.batchAccountQueryMany(accounts, '2026-12-01 00:00:00', '2026-12-10 23:59:59', {
+    concurrency: 3,
+    query: async (user, pwd, st, et) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, (8 - Number(user)) * 2));
+      active--;
+      return {user, pwd, st, et, total: 1, completed: 1, rate: '100.00%'};
+    },
+  });
+  assert.equal(maxActive, 3);
+  assert.deepEqual(result.rows.map((row) => row.user), accounts.map((account) => account.user));
+  assert.deepEqual(result.rows.map((row) => row.owner), accounts.map((account) => account.owner));
+  assert.equal(result.success, 8);
+});
+
+test('batchAccountQueryMany retries rate limits with platform-safe backoff', async () => {
+  let calls = 0;
+  const waits = [];
+  const result = await task.batchAccountQueryMany([{user: 'retry', pwd: 'p'}], '2026-12-01 00:00:00', '2026-12-10 23:59:59', {
+    query: async (user, pwd, st, et) => {
+      calls++;
+      if (calls < 3) throw Object.assign(new Error('TASK_QUERY_TOO_FAST'), {code: 'TASK_QUERY_TOO_FAST'});
+      return {user, pwd, st, et, total: 2, completed: 2, rate: '100.00%'};
+    },
+    wait: async (ms) => { waits.push(ms); },
+  });
+  assert.equal(calls, 3);
+  assert.deepEqual(waits, [3000, 6000]);
+  assert.equal(result.rows[0].attempts, 3);
+  assert.equal(result.success, 1);
+});
+
+test('batchAccountQueryMany retries traditional-Chinese login rate limits', async () => {
+  rateLimitedLoginCalls = 0;
+  const waits = [];
+  const result = await task.batchAccountQueryMany([{user: 'limited', pwd: 'limited'}], '2026-12-01 00:00:00', '2026-12-10 23:59:59', {
+    wait: async (ms) => { waits.push(ms); },
+  });
+  assert.equal(rateLimitedLoginCalls, 3);
+  assert.deepEqual(waits, [3000, 6000]);
+  assert.equal(result.success, 1);
+  assert.equal(result.rows[0].attempts, 3);
+});
+
+test('batchAccountQueryMany retries code 300 even when the platform omits its description', async () => {
+  rateLimitedLoginCalls = 0;
+  const waits = [];
+  const result = await task.batchAccountQueryMany([{user: 'limited-empty', pwd: 'limited-empty'}], '2026-12-01 00:00:00', '2026-12-10 23:59:59', {
+    wait: async (ms) => { waits.push(ms); },
+  });
+  assert.equal(rateLimitedLoginCalls, 3);
+  assert.deepEqual(waits, [3000, 6000]);
+  assert.equal(result.success, 1);
+  assert.equal(result.rows[0].attempts, 3);
+});
+
+test('batchAccountQueryMany does not retry deterministic login failures', async () => {
+  let calls = 0;
+  let waits = 0;
+  const result = await task.batchAccountQueryMany([{user: 'bad', pwd: 'wrong'}], '2026-12-01 00:00:00', '2026-12-10 23:59:59', {
+    query: async () => {
+      calls++;
+      throw Object.assign(new Error('USER_OR_PWD_ERROR'), {code: 'USER_OR_PWD_ERROR'});
+    },
+    wait: async () => { waits++; },
+  });
+  assert.equal(calls, 1);
+  assert.equal(waits, 0);
+  assert.equal(result.rows[0].errorCode, 'USER_OR_PWD_ERROR');
+  assert.equal(result.rows[0].attempts, 1);
 });
 
 test.after(async () => { await mock.close(); });
