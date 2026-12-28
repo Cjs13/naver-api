@@ -27,6 +27,39 @@ let session = {tk: null, user: null, task: null, tasks: [], loggedAt: null, fetc
 // V7：本会话已 task complete 的任务 ID，避免同一任务被重复提交。登录/退出时清空。
 let completedTaskIds = new Set();
 
+// V11.21：运行监控用的累计统计（进程级内存，重启/登出清零）。
+let runStats = { startedAt: Date.now(), total: 0, completed: 0, failed: 0, lastActivity: 0 };
+let seenTaskIds = new Set();
+let failedTaskIds = new Set();
+function markTaskAttempt(id) {
+  if (!id) return;
+  if (!seenTaskIds.has(id)) { seenTaskIds.add(id); runStats.total = seenTaskIds.size; }
+  runStats.lastActivity = Date.now();
+}
+function markTaskCompleted(id) {
+  if (!id) return;
+  if (!completedTaskIds.has(id)) { completedTaskIds.add(id); runStats.completed = completedTaskIds.size; }
+  failedTaskIds.delete(id);
+  runStats.failed = failedTaskIds.size;
+  runStats.lastActivity = Date.now();
+}
+function markTaskFailed(id) {
+  if (!id || completedTaskIds.has(id)) return;
+  failedTaskIds.add(id);
+  runStats.failed = failedTaskIds.size;
+  runStats.lastActivity = Date.now();
+}
+function currentMode() {
+  if (drainState?.active) return 'drain';
+  if (rush?.running) return 'rush';
+  if (runner?.running) return 'auto';
+  return session.tk ? 'idle' : 'offline';
+}
+export function __resetRunStats() {
+  runStats = { startedAt: Date.now(), total: 0, completed: 0, failed: 0, lastActivity: 0 };
+  seenTaskIds = new Set(); failedTaskIds = new Set(); completedTaskIds = new Set();
+}
+
 // 仅供测试注入分页抓取器；生产为空时使用真实 Naver 适配器。
 let pageFetcher = null;
 export function __setPageFetcher(fn) { pageFetcher = fn; }
@@ -55,6 +88,7 @@ function publicTask(task) {
 }
 
 export function taskStatus() {
+  const mu = process.memoryUsage();
   return {
     loggedIn: Boolean(session.tk),
     user: session.user,
@@ -62,7 +96,19 @@ export function taskStatus() {
     hasTask: Boolean(session.task),
     task: publicTask(session.task),
     taskCount: session.tasks.length,
+    pending: session.tasks.filter((t) => t && !completedTaskIds.has(t.id)).length,
     tasks: session.tasks.map(publicTask),
+    stats: {
+      startedAt: runStats.startedAt,
+      total: runStats.total,
+      completed: runStats.completed,
+      failed: runStats.failed,
+      lastActivity: runStats.lastActivity,
+      mode: currentMode(),
+      memMB: Math.round(mu.rss / 1024 / 1024),
+      heapMB: Math.round(mu.heapUsed / 1024 / 1024),
+      uptimeSec: Math.round(process.uptime()),
+    },
   };
 }
 
@@ -251,6 +297,8 @@ export async function taskLogin(user, pwd) {
   if (typeof out.tk !== 'string' || !out.tk) fail('TASK_NO_TOKEN', 502);
   session = {tk: out.tk, user, task: null, tasks: [], loggedAt: new Date().toISOString()};
   completedTaskIds = new Set();
+  seenTaskIds = new Set(); failedTaskIds = new Set();
+  runStats = { startedAt: Date.now(), total: 0, completed: 0, failed: 0, lastActivity: 0 };
   return {ok: true, user, ul: out.ul ?? null};
 }
 
@@ -261,6 +309,8 @@ export function taskLogout() {
   rushNotify();
   session = {tk: null, user: null, task: null, tasks: [], loggedAt: null, fetchCtx: null};
   completedTaskIds = new Set();
+  seenTaskIds = new Set(); failedTaskIds = new Set();
+  runStats = { startedAt: Date.now(), total: 0, completed: 0, failed: 0, lastActivity: 0 };
   return {ok: true};
 }
 
@@ -491,6 +541,7 @@ export async function taskSubmitAll({shouldStop, onTaskComplete} = {}) {
       results.push({...base, skipped: true});
       continue;
     }
+    markTaskAttempt(task.id);
     try {
       for (const page of base.pageList) {
         if (typeof shouldStop === 'function' && shouldStop()) break;
@@ -504,8 +555,11 @@ export async function taskSubmitAll({shouldStop, onTaskComplete} = {}) {
     }
     results.push(base);
     if (base.taskComplete) {
-      completedTaskIds.add(task.id);
+      markTaskCompleted(task.id);
       if (typeof onTaskComplete === 'function') onTaskComplete(base, results);
+    } else if (!(typeof shouldStop === 'function' && shouldStop())) {
+      // 未完成且非用户主动停止：计入失败（若后续重试成功会由 markTaskCompleted 纠正）。
+      markTaskFailed(task.id);
     }
   }
   return {
@@ -608,6 +662,7 @@ async function drainPendingTasks() {
       drainNote(`停止收尾第 ${round} 轮：任务表还有 ${ordered.length} 个未提交任务，按领取时间从早到晚提交`, 'warn');
       for (const t of ordered) {
         if (drainAbort || !session.tk) break;
+        markTaskAttempt(t.id);
         let ok = false;
         for (let attempt = 1; attempt <= DRAIN_MAX_ATTEMPTS; attempt++) {
           if (drainAbort || !session.tk) break;
@@ -618,11 +673,12 @@ async function drainPendingTasks() {
           drainNote(`任务 ${t.id} 第 ${attempt}/${DRAIN_MAX_ATTEMPTS} 次提交未完成`, 'err');
         }
         if (ok) {
-          completedTaskIds.add(t.id);
+          markTaskCompleted(t.id);
           drainState.completed++;
           drainNote(`任务 ${t.id} 提交完成（收尾累计 ${drainState.completed} 个）`, 'ok');
         } else {
           drainState.failed++;
+          markTaskFailed(t.id);
           drainNote(`任务 ${t.id} 连续 ${DRAIN_MAX_ATTEMPTS} 次提交失败，转去提交下一个任务`, 'err');
         }
         drainState.remaining = Math.max(0, drainState.remaining - 1);
@@ -1133,6 +1189,7 @@ async function rushTakeLoop() {
 // 单个任务提交（显式传 task，不依赖全局 session.task，可与其他任务并发）。
 // 加速模式：同一任务的多个页面一次性并发提交（按页序发起），一个任务的耗时从 N×RTT 降到 ~1×RTT。
 async function rushSubmitOne(task) {
+  markTaskAttempt(task.id);
   const out = {taskId: task.id, pageList: task.pageList.slice(), pages: [], taskComplete: false};
   try {
     if (rush.pageParallel && out.pageList.length > 1) {
@@ -1171,7 +1228,7 @@ async function rushSubmitOne(task) {
       }
     }
     if (out.taskComplete) {
-      completedTaskIds.add(task.id);
+      markTaskCompleted(task.id);
       rushRetry.delete(task.id);
       rush.completed++;
       rushLog(`任务 ${task.id} 提交完成，累计完成 ${rush.completed} 个`, 'ok');

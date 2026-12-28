@@ -105,6 +105,39 @@ html.modal-open,body.modal-open{overflow:hidden}
 .pbody .hint{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6}
 .pbody .split{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 @media(max-width:720px){.wrap{padding:0 12px}.card{padding:14px}th,td{padding:8px 6px;font-size:12px}.pbody .split{grid-template-columns:1fr}}
+/* V11.21 性能监控弹窗：仿监控大屏的深色仪表盘风格 */
+#monitorMask{z-index:75}
+.mon-panel{width:min(1180px,96%);background:#0b1220;color:#dbe4f0;border-color:#1f2a3d}
+.mon-panel>h3{border-bottom:1px solid #1f2a3d;color:#e8eef7}
+.mon-panel .close{color:#8fa3bd}
+.mon-body{padding:14px 18px;background:linear-gradient(180deg,#0b1220,#0d1526)}
+.mon-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;background:#132036;color:#9fd0ff}
+.mon-cards{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:12px}
+.mon-card{background:#111c2e;border:1px solid #1e2c44;border-radius:10px;padding:11px 13px}
+.mon-card .lab{font-size:11px;color:#7e93b0;letter-spacing:.4px}
+.mon-card .val{font-size:24px;font-weight:700;color:#eaf2ff;margin-top:3px;font-variant-numeric:tabular-nums;line-height:1.1}
+.mon-card .sub{font-size:11px;color:#5f7da3;margin-top:3px}
+.mon-card.accent .val{color:#58b4ff}.mon-card.ok .val{color:#46d187}
+.mon-card.warn .val{color:#ffb454}.mon-card.danger .val{color:#ff6b6b}
+.mon-chart-card{background:#0f1a2c;border:1px solid #1e2c44;border-radius:10px;padding:11px 13px;margin-bottom:12px}
+.mon-chart-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.mon-chart-head b{color:#cfe0ff;font-size:13px}
+.mon-chart-head select{background:#162338;color:#cfe0ff;border:1px solid #2a3c5a;border-radius:6px;padding:3px 8px;font-size:12px;outline:none}
+#monChart{width:100%;height:170px;display:block}
+.mon-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:#7e93b0;margin-top:5px}
+.mon-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.mon-table-wrap{background:#0f1a2c;border:1px solid #1e2c44;border-radius:10px;overflow:hidden}
+.mon-table-wrap table{width:100%;border-collapse:collapse;font-size:12px}
+.mon-table-wrap th{background:#162338;color:#9fb4d1;font-weight:600;text-align:left;padding:9px 10px;white-space:nowrap}
+.mon-table-wrap td{padding:8px 10px;border-top:1px solid #1a2740;color:#c4d3e8;white-space:nowrap}
+.mon-table-wrap tbody tr:hover td{background:#142138}
+.mon-table-wrap .empty{padding:28px;text-align:center;color:#5f7da3}
+.mon-prog{width:88px;height:7px;background:#1a2740;border-radius:4px;overflow:hidden;display:inline-block;vertical-align:middle}
+.mon-prog i{display:block;height:100%;background:linear-gradient(90deg,#3b82f6,#22c55e)}
+.mon-pill{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:600}
+.mon-pill.run{background:#0f2a1c;color:#46d187}.mon-pill.stop{background:#222d42;color:#8fa3bd}.mon-pill.err{background:#2a1620;color:#ff7a7a}
+.mon-mode{font-size:11px;color:#7e93b0}
+@media(max-width:900px){.mon-cards{grid-template-columns:repeat(3,1fr)}}
 </style></head>
 <body>
 <header>
@@ -112,6 +145,7 @@ html.modal-open,body.modal-open{overflow:hidden}
   <div><h1>Naver API 总控台 <span class="sub" id="ver"></span></h1></div>
   <div class="spacer"></div>
   <div class="chip" id="sumChip">加载中...</div>
+  <button class="ghost mini" id="monitorBtn" title="打开性能监控面板">📊 性能监控</button>
   <button class="ghost mini" id="refreshBtn" title="刷新实例状态">↻ 刷新</button>
   <button class="danger mini" id="exitBtn" title="关闭总控台服务">退出</button>
 </header>
@@ -199,6 +233,42 @@ html.modal-open,body.modal-open{overflow:hidden}
   <h3><span id="panelTitle">设置</span><button class="close" id="panelClose" title="关闭">×</button></h3>
   <div class="pbody" id="panelBody"></div>
   <div class="pfoot"><button class="ghost" id="panelRefresh">↻ 刷新</button><button class="btn" id="panelDone">完成</button></div>
+</div></div>
+<!-- V11.21 性能监控弹窗 -->
+<div class="mask" id="monitorMask"><div class="panel mon-panel">
+  <h3>
+    <span>📊 Naver 实例运行监控</span>
+    <span style="display:flex;align-items:center;gap:10px">
+      <span class="mon-chip" id="monOnline" style="background:#0f2a1c;color:#46d187">● 在线</span>
+      <span class="mon-chip" id="monClock">--:--:--</span>
+      <button class="ghost mini" id="monPause" title="暂停/继续自动刷新">⏸ 暂停刷新</button>
+      <button class="close" id="monClose" title="关闭">×</button>
+    </span>
+  </h3>
+  <div class="pbody mon-body">
+    <div class="mon-cards" id="monCards"></div>
+    <div class="mon-chart-card">
+      <div class="mon-chart-head">
+        <span><b>完成速率</b>（每 3 秒完成任务数）</span>
+        <select id="monRange">
+          <option value="120">近 2 分钟</option>
+          <option value="300">近 5 分钟</option>
+          <option value="600">近 10 分钟</option>
+        </select>
+      </div>
+      <canvas id="monChart" width="1100" height="170"></canvas>
+      <div class="mon-legend"><span><i style="background:#3b82f6"></i>完成速率</span><span><i style="background:#22c55e"></i>累计完成</span><span id="monLegendInfo">（等待数据…）</span></div>
+    </div>
+    <div class="mon-table-wrap">
+      <table>
+        <thead><tr>
+          <th>实例</th><th>端口</th><th>状态</th><th>登录</th><th>模式</th>
+          <th>总任务</th><th>已完成</th><th>完成率</th><th>失败</th><th>内存</th><th>运行时长</th><th>最近活动</th>
+        </tr></thead>
+        <tbody id="monTbody"><tr><td colspan="12" class="empty">加载中…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
 </div></div>
 <div class="toast" id="toast"></div>
 <!-- V11.11 停止收尾提示：非阻塞浮层，显示任务表未提交任务数，提交完自动关闭 -->
@@ -1128,6 +1198,73 @@ async function gBqExport(){
     setTimeout(()=>URL.revokeObjectURL(url),1000);
     toast('已导出 xlsx','ok');log('总控台批量查询导出 xlsx','ok');
   }catch(e){toast('导出失败：'+e.message,'err');}
+}
+
+// ===== V11.21 性能监控弹窗 =====
+let monTimer=null, monPaused=false, monLastCompleted=null, monHistory=[];
+const MODE_LABEL={auto:'自动循环',rush:'狂抢任务',drain:'收尾中',idle:'空闲',offline:'未登录',unknown:'-'};
+function monFmtDur(sec){sec=Math.max(0,Math.floor(sec||0));const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return (h?h+'h ':'')+(m?m+'m ':'')+s+'s';}
+function monFmtAgo(ts){if(!ts)return '-';const s=Math.floor((Date.now()-ts)/1000);if(s<5)return '刚刚';if(s<60)return s+'秒前';if(s<3600)return Math.floor(s/60)+'分钟前';return Math.floor(s/3600)+'小时前';}
+function monPct(a,b){b=Number(b)||0;if(!b)return '0%';return Math.min(100,Math.round(a*100/b))+'%';}
+function openMonitor(){$('monitorMask').classList.add('show');document.body.classList.add('modal-open');
+  monPaused=false;$('monPause').textContent='⏸ 暂停刷新';monLastCompleted=null;monHistory=[];
+  void pollMonitor();if(monTimer)clearInterval(monTimer);monTimer=setInterval(()=>{if(!monPaused)pollMonitor()},3000);}
+function closeMonitor(){$('monitorMask').classList.remove('show');document.body.classList.remove('modal-open');if(monTimer){clearInterval(monTimer);monTimer=null;}}
+$('monitorBtn').onclick=openMonitor;
+$('monClose').onclick=closeMonitor;
+$('monitorMask').onclick=(e)=>{if(e.target===$('monitorMask'))closeMonitor()};
+$('monPause').onclick=()=>{monPaused=!monPaused;$('monPause').textContent=monPaused?'▶ 继续刷新':'⏸ 暂停刷新';if(!monPaused)void pollMonitor();};
+$('monRange').onchange=()=>drawMonChart();
+document.addEventListener('keydown',(e)=>{if(e.key==='Escape'&&$('monitorMask').classList.contains('show'))closeMonitor();});
+async function pollMonitor(){
+  try{const d=await api('/api/monitoring',{},'GET');renderMonitor(d);}
+  catch(e){$('monOnline').textContent='● 离线';$('monOnline').style.cssText='background:#2a1620;color:#ff7a7a';}
+}
+function renderMonitor(d){
+  $('monClock').textContent=new Date().toTimeString().slice(0,8);
+  const agg=d.aggregate||{}, rows=d.instances||[];
+  const online=rows.filter(x=>x.online).length;
+  const alive=agg.instances>0&&online>0;
+  $('monOnline').textContent=alive?'● 在线':'● 离线';
+  $('monOnline').style.cssText=alive?'background:#0f2a1c;color:#46d187':'background:#2a1620;color:#ff7a7a';
+  const cards=[
+    {lab:'实例总数',val:agg.instances||0,sub:'运行中 '+(agg.running||0),cls:''},
+    {lab:'在线响应',val:online,sub:'共 '+(agg.instances||0),cls:online>0?'ok':'danger'},
+    {lab:'总任务数',val:agg.total||0,sub:'累计提交去重',cls:'accent'},
+    {lab:'已完成',val:agg.completed||0,sub:'完成率 '+monPct(agg.completed,agg.total),cls:'ok'},
+    {lab:'进行中',val:agg.inProgress||0,sub:'待提交 '+(agg.pending||0),cls:'warn'},
+    {lab:'失败',val:agg.failed||0,sub:'累计内存 '+(agg.memMB||0)+' MB',cls:(agg.failed||0)>0?'danger':''},
+  ];
+  $('monCards').innerHTML=cards.map(c=>`<div class="mon-card ${c.cls}"><div class="lab">${c.lab}</div><div class="val">${c.val}</div><div class="sub">${c.sub}</div></div>`).join('');
+  if(monLastCompleted!==null){const delta=Math.max(0,(agg.completed||0)-monLastCompleted);monHistory.push({t:Date.now(),rate:delta,completed:agg.completed||0});if(monHistory.length>600)monHistory.shift();}
+  monLastCompleted=agg.completed||0;
+  requestAnimationFrame(drawMonChart);
+  if(!rows.length){$('monTbody').innerHTML='<tr><td colspan="12" class="empty">暂无实例，请先在总控台多开并启动实例。</td></tr>';return;}
+  $('monTbody').innerHTML=rows.map(x=>{
+    const st=x.stats||{}, rate=monPct(st.completed,st.total);
+    const statusPill=x.online?'<span class="mon-pill run">运行</span>':(x.running?'<span class="mon-pill err">无响应</span>':'<span class="mon-pill stop">已停止</span>');
+    const login=x.online?(x.loggedIn?'<span class="mon-pill run">已登录</span>':'<span class="mon-pill stop">未登录</span>'):'-';
+    return `<tr><td><b>${esc(x.instance)}</b></td><td>${x.port||'-'}</td><td>${statusPill}</td><td>${login}</td><td><span class="mon-mode">${MODE_LABEL[st.mode]||st.mode||'-'}</span></td><td>${st.total||0}</td><td><b style="color:#46d187">${st.completed||0}</b></td><td><span class="mon-prog"><i style="width:${rate}"></i></span> ${rate}</td><td style="color:${(st.failed||0)>0?'#ff7a7a':'#8fa3bd'}">${st.failed||0}</td><td>${st.memMB?st.memMB+' MB':'-'}</td><td>${monFmtDur(st.uptimeSec)}</td><td>${monFmtAgo(st.lastActivity)}</td></tr>`;
+  }).join('');
+}
+function drawMonChart(){
+  const cv=$('monChart');if(!cv)return;const ctx=cv.getContext('2d');
+  const dpr=window.devicePixelRatio||1;const W=Math.max(cv.clientWidth,800),H=Math.max(cv.clientHeight,150);
+  cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle='#1a2740';ctx.lineWidth=1;ctx.fillStyle='#5f7da3';ctx.font='10px sans-serif';
+  for(let i=0;i<=4;i++){const y=H-10-(i*(H-22)/4);ctx.beginPath();ctx.moveTo(42,y);ctx.lineTo(W-8,y);ctx.stroke();}
+  const range=Number($('monRange').value)||120,cutoff=Date.now()-range*1000;
+  const data=monHistory.filter(p=>p.t>=cutoff);
+  if(data.length<2){$('monLegendInfo').textContent='（等待数据…开启任务后将绘制速率曲线）';return;}
+  const maxRate=Math.max(1,...data.map(p=>p.rate));
+  const maxC=Math.max(...data.map(p=>p.completed)),minC=Math.min(...data.map(p=>p.completed));
+  const xStep=(W-50)/Math.max(1,data.length-1);
+  ctx.beginPath();ctx.strokeStyle='#22c55e';ctx.lineWidth=1.5;
+  data.forEach((p,i)=>{const x=42+i*xStep;const y=H-10-((p.completed-minC)/Math.max(1,maxC-minC))*(H-22);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();
+  data.forEach((p,i)=>{const x=42+i*xStep;const h=(p.rate/maxRate)*(H-22);ctx.fillStyle='rgba(59,130,246,.6)';ctx.fillRect(x-2,H-10-h,4,h);});
+  ctx.fillStyle='#5f7da3';ctx.fillText(String(maxRate),2,H-12);ctx.fillText('0',2,H-10);
+  const last=data[data.length-1],first=data[0];
+  $('monLegendInfo').textContent=`当前累计完成 ${last.completed} · 本段速率峰值 ${maxRate}/3s · 跨度 ${monFmtDur(Math.round((last.t-first.t)/1000))}`;
 }
 
 setInterval(()=>{if($('autoRefresh').checked)load()},3000);

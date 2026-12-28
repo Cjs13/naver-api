@@ -21,7 +21,7 @@ const logoFile = join(here, 'gui', 'logo.b64');
 const stateDir = join(root, '.windows');
 const tokenFile = join(stateDir, 'gui-token.txt');
 const logFile = join(stateDir, 'gui-server.log');
-const VERSION = 'V11.20 内置浏览器版';
+const VERSION = 'V11.21 内置浏览器版';
 
 export const DEFAULT_GUI_PORT = 18090;
 
@@ -141,6 +141,62 @@ async function stateInstances() {
     });
   }
   return rows;
+}
+
+// V11.21：性能监控聚合——并发拉取各运行实例的任务统计，汇总 + 每实例明细。
+async function monitoringSnapshot() {
+  const rows = await stateInstances();
+  const instances = await Promise.all(rows.map(async (x) => {
+    const base = {
+      instance: x.instance, port: x.port, running: x.running, pid: x.pid,
+      hasToken: x.hasToken, dataRoot: x.dataRoot, online: false,
+    };
+    if (!x.running || !x.hasToken) return base;
+    let token = '';
+    try { token = readFileSync(join(x.dataRoot, x.instance, 'admin-token.txt'), 'utf8').trim(); } catch {}
+    if (!token) return base;
+    try {
+      const r = await fetch(`http://127.0.0.1:${x.port}/api/task/status`, {
+        headers: {'Authorization': 'Bearer ' + token},
+        signal: AbortSignal.timeout(2000),
+      });
+      const data = await r.json().catch(() => ({}));
+      const st = data?.stats || null;
+      return {
+        ...base,
+        online: r.ok,
+        loggedIn: data?.loggedIn === true,
+        pending: Number(data?.pending) || 0,
+        stats: st ? {
+          startedAt: st.startedAt || 0,
+          total: Number(st.total) || 0,
+          completed: Number(st.completed) || 0,
+          failed: Number(st.failed) || 0,
+          lastActivity: st.lastActivity || 0,
+          mode: st.mode || 'unknown',
+          memMB: Number(st.memMB) || 0,
+          heapMB: Number(st.heapMB) || 0,
+          uptimeSec: Number(st.uptimeSec) || 0,
+        } : null,
+      };
+    } catch (e) {
+      return {...base, online: false, error: e?.message || String(e)};
+    }
+  }));
+  const aggregate = {instances: instances.length, running: 0, online: 0, total: 0, completed: 0, failed: 0, pending: 0, memMB: 0};
+  for (const x of instances) {
+    if (x.running) aggregate.running++;
+    if (x.online) aggregate.online++;
+    if (x.stats) {
+      aggregate.total += x.stats.total;
+      aggregate.completed += x.stats.completed;
+      aggregate.failed += x.stats.failed;
+      aggregate.memMB += x.stats.memMB;
+    }
+    aggregate.pending += x.pending || 0;
+  }
+  aggregate.inProgress = Math.max(0, aggregate.total - aggregate.completed - aggregate.failed);
+  return {at: Date.now(), aggregate, instances};
 }
 
 // 跨实例编排：用各实例自己的管理员 Token 调用其任务平台引擎（auto=自动循环 / rush=狂抢任务）的启停。
@@ -462,6 +518,11 @@ export function createGuiServer({
 
       if (path === '/api/state' && req.method === 'GET') {
         return json(res, 200, {ok: true, instances: await stateInstances(), version: VERSION});
+      }
+
+      // V11.21：性能监控——聚合所有实例的任务统计（总任务/已完成/失败/内存等）。
+      if (path === '/api/monitoring' && req.method === 'GET') {
+        return json(res, 200, {ok: true, ...(await monitoringSnapshot())});
       }
 
       // V11.9：四个弹窗共用的一次性配置读取（共享配置 / 实例列表 / 默认参数）。
